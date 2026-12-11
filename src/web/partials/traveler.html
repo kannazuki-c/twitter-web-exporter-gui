@@ -1,0 +1,49 @@
+<!-- 穿越模式覆盖层 -->
+<div x-cloak
+     x-show="travelerMode"
+     @mousemove.window="updateTravelerPage($event)"
+     @mouseup.window="endTravelerMode($event)"
+     @touchmove.window="updateTravelerPage($event)"
+     @touchend.window="endTravelerMode($event)"
+     @touchcancel.window="cancelTravelerMode()"
+     class="fixed inset-0 z-50 select-none touch-none"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); background: rgba(0,0,0,0.85);">
+    <!-- 页码显示区域 -->
+    <div class="absolute inset-0 flex flex-col items-center justify-center">
+        <!-- 当前选择的页码 -->
+        <div class="text-center">
+            <div class="text-8xl font-bold text-blue-400 mb-4" x-text="travelerPage"></div>
+            <div class="text-2xl text-gray-400">
+                <span x-text="'/ ' + getTravelerTotalPages()"></span>
+            </div>
+            <div class="mt-6 text-gray-500 text-sm" x-text="getTranslation('web_traveler_hint')"></div>
+        </div>
+
+        <!-- 进度条区域 -->
+        <div class="absolute bottom-32 left-8 right-8">
+            <!-- 选择进度条 -->
+            <div class="relative h-2 bg-gray-700 rounded-full overflow-hidden">
+                <div class="h-full bg-blue-500 transition-all duration-75 rounded-full"
+                     :style="'width: ' + ((travelerPage / getTravelerTotalPages()) * 100) + '%'"></div>
+            </div>
+            <div class="flex justify-between mt-2 text-xs text-gray-500">
+                <span>1</span>
+                <span x-text="getTravelerTotalPages()"></span>
+            </div>
+            <!-- 当前页面位置黄点提示 -->
+            <div class="relative mt-3">
+                <div class="absolute w-3 h-3 bg-yellow-400 rounded-full shadow-lg shadow-yellow-400/50 transition-all duration-75"
+                     :style="'left: calc(' + ((getTravelerCurrentPage() - 1) / (getTravelerTotalPages() - 1) * 100) + '% - 6px)'"></div>
+                <div class="text-center pt-5 text-xs text-yellow-400" x-text="getTranslation('web_traveler_you_are_here')"></div>
+            </div>
+        </div>
+
+        <!-- 取消提示区域（底部） -->
+        <div class="absolute bottom-0 left-0 right-0 h-20 flex items-center justify-center"
+             :class="{'bg-red-900/50': travelerInCancelZone}">
+            <span class="text-gray-400 text-sm" :class="{'text-red-300': travelerInCancelZone}">
+                <span x-text="travelerInCancelZone ? getTranslation('web_traveler_release_cancel') : getTranslation('web_traveler_drag_cancel')"></span>
+            </span>
+        </div>
+    </div>
+</div>

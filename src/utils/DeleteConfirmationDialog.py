@@ -7,7 +7,10 @@ from i18n import t
 
 
 class DeleteConfirmationDialog(QDialog):
-	def __init__(self, records_to_delete, operation_type_text):
+	def __init__(self, texts, operation_type_text):
+		"""
+		:param texts: 待操作记录的摘要
+		"""
 		super().__init__(None)
 		self.setWindowTitle(t('confirm_operation', operation=operation_type_text))
 
@@ -15,13 +18,13 @@ class DeleteConfirmationDialog(QDialog):
 		layout = QVBoxLayout()
 
 		# 信息标签
-		info_label = QLabel(t('records_to_operate', operation=operation_type_text))
+		info_label = QLabel(t('records_to_operate', operation=operation_type_text) + t('records_count_suffix', count=len(texts)))
 		layout.addWidget(info_label)
 
 		# 列表显示要删除的记录
 		self.record_list = QListWidget()
-		for record in records_to_delete:
-			self.record_list.addItem(f"{record['full_text']}")
+		self.record_list.setUniformItemSizes(True)
+		self.record_list.addItems(texts)
 		layout.addWidget(self.record_list)
 
 		# 按钮

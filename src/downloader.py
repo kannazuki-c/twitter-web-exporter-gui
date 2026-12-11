@@ -1,10 +1,8 @@
+"""桌面端的下载窗口。配置在 app_config，aria2 进程管理在 aria2_manager，这两个模块不依赖 Qt"""
 import os
-import sys
-import subprocess
-import socket
+import threading
 import time
-import datetime
-import configparser
+import logging
 from PySide6.QtWidgets import (
 	QApplication, QVBoxLayout,
 	QPushButton, QProgressBar, QLabel, QTableWidget, QTableWidgetItem, QDialog, QHBoxLayout, QLineEdit,
@@ -12,187 +10,12 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Signal, QObject, QTimer
 from PySide6.QtGui import QScreen
-import aria2p
-from i18n import t, get_language
+from app_config import get_download_path, load_config, update_config
+from aria2_manager import append_aria2_failure_log, apply_global_options, init_global_aria2_manager, is_recoverable_tls_error
+from i18n import t
+from service_client import ServiceClient
 
-# 全局 aria2 管理器实例
-global_aria2_manager = None
-
-
-class Aria2Manager:
-	"""管理 aria2c RPC 进程"""
-	def __init__(self):
-		self.process = None
-		self.port = None
-		self.api = None
-
-	def find_free_port(self):
-		"""查找一个可用的随机端口"""
-		with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-			s.bind(('', 0))
-			s.listen(1)
-			port = s.getsockname()[1]
-		return port
-
-	def start(self):
-		"""启动 aria2c RPC 服务"""
-		if self.process:
-			return True
-
-		self.port = self.find_free_port()
-
-		try:
-			# 加载配置
-			config = load_config()
-			max_concurrent = config.get('aria2', 'max_concurrent_downloads')
-			max_speed = config.get('aria2', 'max_overall_download_limit')
-			max_conn = config.get('aria2', 'max_connection_per_server')
-			split = config.get('aria2', 'split')
-			timeout = config.get('aria2', 'timeout')
-
-			# 构建速度限制字符串
-			speed_limit_str = f"{max_speed}M" if int(max_speed) > 0 else "0"
-
-			# 获取资源路径（兼容开发环境和打包后环境）
-			if getattr(sys, 'frozen', False):
-				# 打包后的环境，资源在 _internal 目录下
-				base_path = sys._MEIPASS
-			else:
-				# 开发环境
-				base_path = os.path.dirname(os.path.abspath(__file__))
-
-			bundled_aria2c = os.path.join(base_path, "aria2-1.37.0-win-64bit", "aria2c.exe")
-
-			if os.path.exists(bundled_aria2c):
-				aria2c_path = bundled_aria2c
-			else:
-				return False
-
-			# 启动 aria2c RPC 服务
-			cmd = [
-				aria2c_path,
-				"--enable-rpc=true",
-				f"--rpc-listen-port={self.port}",
-				"--rpc-listen-all=false",
-				"--continue=true",
-				f"--max-connection-per-server={max_conn}",
-				"--min-split-size=1M",
-				f"--split={split}",
-				f"--max-concurrent-downloads={max_concurrent}",
-				f"--max-overall-download-limit={speed_limit_str}",
-				f"--timeout={timeout}",
-				"--max-tries=1",
-				"--disable-ipv6=true",
-				"--quiet=true"
-			]
-
-			# 在 Windows 上隐藏控制台窗口
-			startupinfo = None
-			if sys.platform == 'win32':
-				startupinfo = subprocess.STARTUPINFO()
-				startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-				startupinfo.wShowWindow = subprocess.SW_HIDE
-
-			self.process = subprocess.Popen(
-				cmd,
-				stdout=subprocess.DEVNULL,
-				stderr=subprocess.DEVNULL,
-				startupinfo=startupinfo
-			)
-
-			# 创建 aria2p API 实例
-			client = aria2p.Client(host="http://127.0.0.1", port=self.port)
-			self.api = aria2p.API(client)
-
-			# 等待 aria2c 启动
-			max_retries = 10
-			for i in range(max_retries):
-				time.sleep(0.3)
-				try:
-					# 测试连接
-					self.api.get_global_options()
-					print(f"aria2c RPC 服务已启动，端口: {self.port}")
-					return True
-				except:
-					continue
-
-			print("aria2c RPC 服务启动超时")
-			self.stop()
-			return False
-
-		except Exception as e:
-			print(f"启动 aria2c 失败: {e}")
-			return False
-
-	def stop(self):
-		"""停止 aria2c RPC 服务"""
-		if self.process:
-			try:
-				# 尝试通过 API 优雅地关闭
-				if self.api:
-					self.api.client.shutdown()
-				time.sleep(0.5)
-			except:
-				pass
-
-			# 强制终止进程
-			if self.process.poll() is None:
-				self.process.terminate()
-				try:
-					self.process.wait(timeout=3)
-				except:
-					self.process.kill()
-
-			self.process = None
-			self.port = None
-			self.api = None
-			print("aria2c RPC 服务已停止")
-
-	def add_download(self, url, download_dir, file_name):
-		"""添加下载任务"""
-		if not self.api:
-			return None
-
-		try:
-			# 加载配置
-			config = load_config()
-			max_conn = config.get('aria2', 'max_connection_per_server')
-			split = config.get('aria2', 'split')
-			timeout = config.get('aria2', 'timeout')
-
-			options = {
-				"dir": download_dir,
-				"out": file_name,
-				"continue": "true",
-				"max-connection-per-server": max_conn,
-				"split": split,
-				"min-split-size": "1M",
-				"timeout": timeout,
-				"max-tries": "1"
-			}
-
-			# 使用 API 添加下载
-			download = self.api.add_uris([url], options=options)
-			return download
-
-		except Exception as e:
-			print(f"添加下载任务失败: {e}")
-			return None
-
-	def get_download(self, gid):
-		"""获取下载状态"""
-		if not self.api:
-			return None
-
-		try:
-			downloads = self.api.get_downloads()
-			for download in downloads:
-				if download.gid == gid:
-					return download
-			return None
-		except Exception as e:
-			print(f"查询下载状态失败: {e}")
-			return None
+logger = logging.getLogger(__name__)
 
 
 class DownloadMonitor(QObject):
@@ -201,11 +24,13 @@ class DownloadMonitor(QObject):
 	status_update = Signal(int, str)  # 任务ID, 状态
 	finished = Signal(int)  # 任务ID
 
-	def __init__(self, task_id, gid, aria2_manager, parent=None):
+	def __init__(self, task_id, gid, aria2_manager, task_meta=None, parent=None):
 		super().__init__(parent)
 		self.task_id = task_id
 		self.gid = gid
 		self.aria2_manager = aria2_manager
+		# url / file_name / download_dir / record_id 等，用于失败时写入外部日志
+		self.task_meta = task_meta if task_meta else {}
 		self.is_running = True
 		self.timer = QTimer()
 		self.timer.timeout.connect(self.check_status)
@@ -242,12 +67,35 @@ class DownloadMonitor(QObject):
 		elif status == "error":
 			# 下载失败
 			error_msg = download.error_message or "Unknown error"
+			self.aria2_manager.recover_from_tls_error(error_msg)
+			append_aria2_failure_log(
+				"gui_monitor",
+				"aria2_error",
+				gid=self.gid,
+				url=str(self.task_meta.get("url", "")),
+				download_dir=str(self.task_meta.get("download_dir", "")),
+				file_name=str(self.task_meta.get("file_name", "")),
+				record_id=str(self.task_meta.get("record_id", "")),
+				detail=error_msg,
+				extra_formatter=lambda d=download: f"completed={getattr(d, 'completed_length', 0)} total={getattr(d, 'total_length', 0)}",
+			)
 			self.status_update.emit(self.task_id, t('download_failed', error=error_msg))
 			self.stop()
 			self.finished.emit(self.task_id)
 
 		elif status == "removed":
 			# 任务被移除
+			err_line = getattr(download, "error_message", None) or ""
+			append_aria2_failure_log(
+				"gui_monitor",
+				"aria2_removed",
+				gid=self.gid,
+				url=str(self.task_meta.get("url", "")),
+				download_dir=str(self.task_meta.get("download_dir", "")),
+				file_name=str(self.task_meta.get("file_name", "")),
+				record_id=str(self.task_meta.get("record_id", "")),
+				detail=err_line or "aria2 任务状态为 removed（可能被取消或会话结束）",
+			)
 			self.status_update.emit(self.task_id, t('task_cancelled'))
 			self.stop()
 			self.finished.emit(self.task_id)
@@ -258,119 +106,10 @@ class DownloadMonitor(QObject):
 		self.timer.stop()
 
 
-def init_global_aria2_manager():
-	"""初始化全局 aria2 管理器"""
-	global global_aria2_manager
-	if global_aria2_manager is None:
-		global_aria2_manager = Aria2Manager()
-		global_aria2_manager.start()
-	return global_aria2_manager
-
-
-def shutdown_global_aria2_manager():
-	"""关闭全局 aria2 管理器"""
-	global global_aria2_manager
-	if global_aria2_manager:
-		global_aria2_manager.stop()
-		global_aria2_manager = None
-
-
-def get_config_path():
-	"""获取配置文件路径"""
-	return os.path.join(os.getcwd(), "twegui_conf.ini")
-
-
-def load_config():
-	"""加载配置文件"""
-	config = configparser.ConfigParser()
-	config_path = get_config_path()
-
-	if os.path.exists(config_path):
-		config.read(config_path, encoding='utf-8')
-
-	# 下载配置节
-	if not config.has_section('download'):
-		config.add_section('download')
-
-	# 设置默认值
-	if not config.has_option('download', 'batch_number'):
-		config.set('download', 'batch_number', '1')
-
-	if not config.has_option('download', 'base_path'):
-		config.set('download', 'base_path', os.path.join(os.getcwd(), "downloads"))
-
-	if not config.has_option('download', 'exact_match'):
-		config.set('download', 'exact_match', 'False')
-
-	# 数据库配置节
-	if not config.has_section('database'):
-		config.add_section('database')
-
-	if not config.has_option('database', 'main_db'):
-		config.set('database', 'main_db', 'tweets.sqlite')
-
-	if not config.has_option('database', 'deleted_db'):
-		config.set('database', 'deleted_db', 'deleted.sqlite')
-
-	# 通用配置节
-	if not config.has_section('general'):
-		config.add_section('general')
-
-	# 语言设置，默认为英文
-	if not config.has_option('general', 'language'):
-		config.set('general', 'language', 'en')
-
-	# Web 服务器配置节
-	if not config.has_section('webserver'):
-		config.add_section('webserver')
-
-	# 自动启动设置，默认为 False
-	if not config.has_option('webserver', 'auto_start'):
-		config.set('webserver', 'auto_start', 'False')
-
-	# 端口设置，默认为 5001
-	if not config.has_option('webserver', 'port'):
-		config.set('webserver', 'port', '5001')
-
-	# aria2 配置节
-	if not config.has_section('aria2'):
-		config.add_section('aria2')
-
-	# 最大并发下载数
-	if not config.has_option('aria2', 'max_concurrent_downloads'):
-		config.set('aria2', 'max_concurrent_downloads', '20')
-
-	# 全局速度限制 (0=不限制，单位MB/s)
-	if not config.has_option('aria2', 'max_overall_download_limit'):
-		config.set('aria2', 'max_overall_download_limit', '0')
-
-	# 每服务器连接数
-	if not config.has_option('aria2', 'max_connection_per_server'):
-		config.set('aria2', 'max_connection_per_server', '16')
-
-	# 文件分片数
-	if not config.has_option('aria2', 'split'):
-		config.set('aria2', 'split', '16')
-
-	# 超时时间（秒）
-	if not config.has_option('aria2', 'timeout'):
-		config.set('aria2', 'timeout', '60')
-
-	return config
-
-
-def save_config(config):
-	"""保存配置文件"""
-	config_path = get_config_path()
-	with open(config_path, 'w', encoding='utf-8') as f:
-		config.write(f)
-
-
 class Aria2SettingsDialog(QDialog):
 	"""aria2 下载设置对话框"""
-	def __init__(self, aria2_manager=None, parent=None):
+	def __init__(self, parent=None):
 		super().__init__(parent)
-		self.aria2_manager = aria2_manager
 		self.setWindowTitle(t('aria2_settings_title'))
 		self.resize(450, 300)
 		self.config = load_config()
@@ -446,6 +185,12 @@ class Aria2SettingsDialog(QDialog):
 		layout.addLayout(timeout_layout)
 		layout.addWidget(self._create_hint_label(t('aria2_timeout_hint')))
 
+		# pbs.twimg.com 原图 404 兜底重试
+		self.pbs_404_retry_checkbox = QCheckBox(t('pbs_404_retry_enabled'))
+		self.pbs_404_retry_checkbox.setChecked(self.config.getboolean('download', 'pbs_404_retry_enabled', fallback=True))
+		layout.addWidget(self.pbs_404_retry_checkbox)
+		layout.addWidget(self._create_hint_label(t('pbs_404_retry_enabled_hint')))
+
 		layout.addStretch()
 
 		# 保存按钮
@@ -460,53 +205,24 @@ class Aria2SettingsDialog(QDialog):
 	def save_settings(self):
 		"""保存设置并立即应用"""
 		# 保存到配置文件
-		self.config.set('aria2', 'max_concurrent_downloads', str(self.concurrent_spin.value()))
-		self.config.set('aria2', 'max_overall_download_limit', str(self.speed_spin.value()))
-		self.config.set('aria2', 'max_connection_per_server', str(self.conn_spin.value()))
-		self.config.set('aria2', 'split', str(self.split_spin.value()))
-		self.config.set('aria2', 'timeout', str(self.timeout_spin.value()))
-		save_config(self.config)
+		self.config = update_config({
+			'aria2': {
+				'max_concurrent_downloads': self.concurrent_spin.value(),
+				'max_overall_download_limit': self.speed_spin.value(),
+				'max_connection_per_server': self.conn_spin.value(),
+				'split': self.split_spin.value(),
+				'timeout': self.timeout_spin.value(),
+			},
+			'download': {
+				'pbs_404_retry_enabled': self.pbs_404_retry_checkbox.isChecked(),
+			},
+		})
 
-		# 动态修改全局选项（不需要重启aria2）
-		if self.aria2_manager and self.aria2_manager.api:
-			try:
-				# 构建速度限制字符串
-				speed_limit = self.speed_spin.value()
-				speed_limit_str = f"{speed_limit}M" if speed_limit > 0 else "0"
-
-				self.aria2_manager.api.set_global_options({
-					"max-concurrent-downloads": str(self.concurrent_spin.value()),
-					"max-overall-download-limit": speed_limit_str
-				})
-			except Exception as e:
-				print(f"动态修改aria2选项失败: {e}")
+		# 桌面窗口自己的 aria2（如果正在运行）立即生效；后台服务由调用方通知它重新读取配置
+		apply_global_options(self.config)
 
 		self.status_label.setText(t('aria2_saved'))
 		self.status_label.setStyleSheet("color: green;")
-
-
-def get_download_path(base_path, file_type, batch_number):
-	"""获取下载路径
-
-	Args:
-		base_path: 基础路径
-		file_type: 文件类型 (photo/video)
-		batch_number: 批号
-
-	Returns:
-		完整的下载路径
-	"""
-	year = datetime.datetime.now().year
-	batch_dir = f"{year}.G{batch_number}"
-
-	if file_type == "photo":
-		# 图片路径: base_path/年份.G批号/图(或Images)
-		# 根据当前语言选择文件夹名称
-		folder_name = "图" if get_language() == "zh-CN" else "Images"
-		return os.path.join(base_path, batch_dir, folder_name)
-	else:
-		# 视频路径: base_path/年份.G批号
-		return os.path.join(base_path, batch_dir)
 
 
 class DownloadWindow(QDialog):
@@ -518,7 +234,7 @@ class DownloadWindow(QDialog):
 		self.setWindowTitle(t('download_manager_title'))
 		self.resize(600, 400)
 		self.tasks = tasks
-		self.aria2_manager = global_aria2_manager
+		self.aria2_manager = init_global_aria2_manager()
 		self.monitors = []
 		self.completed_count = 0
 		self.base_path = base_path or os.path.join(os.getcwd(), "downloads")
@@ -652,8 +368,7 @@ class DownloadWindow(QDialog):
 		self.download_started = True
 
 		# 保存批号到配置
-		self.config.set('download', 'batch_number', self.batch_number)
-		save_config(self.config)
+		self.config = update_config({'download': {'batch_number': self.batch_number}})
 
 		# 添加所有下载任务
 		self.completed_count = 0
@@ -665,12 +380,20 @@ class DownloadWindow(QDialog):
 			os.makedirs(download_dir, exist_ok=True)
 
 			# 添加下载任务
-			download = self.aria2_manager.add_download(task['url'], download_dir, task['file_name'])
+			download = self.aria2_manager.add_download(
+				task["url"], download_dir, task["file_name"], record_id=str(task.get("record_id", ""))
+			)
 
 			if download:
 				self.table.setItem(i, 2, QTableWidgetItem(t('added_to_queue')))
 				# 创建监控器
-				monitor = DownloadMonitor(i, download.gid, self.aria2_manager, parent=self)
+				task_meta = {
+					"url": task["url"],
+					"file_name": task["file_name"],
+					"download_dir": download_dir,
+					"record_id": task.get("record_id", ""),
+				}
+				monitor = DownloadMonitor(i, download.gid, self.aria2_manager, task_meta, parent=self)
 				monitor.progress.connect(self.update_task_progress)
 				monitor.status_update.connect(self.update_task_status)
 				monitor.finished.connect(self.on_task_finished)
@@ -783,8 +506,10 @@ class DownloadWindow(QDialog):
 
 	def open_settings(self):
 		"""打开aria2设置对话框"""
-		dialog = Aria2SettingsDialog(self.aria2_manager, self)
+		dialog = Aria2SettingsDialog(self)
 		dialog.exec()
+		# 后台服务有自己的 aria2，也要让它读到新设置
+		threading.Thread(target=ServiceClient().reload, daemon=True).start()
 
 	def toggle_completed_visibility(self, state):
 		"""切换已完成任务的可见性"""
@@ -839,12 +564,20 @@ class DownloadWindow(QDialog):
 			os.makedirs(download_dir, exist_ok=True)
 
 			# 添加下载任务
-			download = self.aria2_manager.add_download(task['url'], download_dir, task['file_name'])
+			download = self.aria2_manager.add_download(
+				task["url"], download_dir, task["file_name"], record_id=str(task.get("record_id", ""))
+			)
 
 			if download:
 				self.table.setItem(i, 2, QTableWidgetItem(t('added_to_queue')))
 				# 创建监控器
-				monitor = DownloadMonitor(i, download.gid, self.aria2_manager, parent=self)
+				task_meta = {
+					"url": task["url"],
+					"file_name": task["file_name"],
+					"download_dir": download_dir,
+					"record_id": task.get("record_id", ""),
+				}
+				monitor = DownloadMonitor(i, download.gid, self.aria2_manager, task_meta, parent=self)
 				monitor.progress.connect(self.update_task_progress)
 				monitor.status_update.connect(self.update_task_status)
 				monitor.finished.connect(self.on_task_finished)

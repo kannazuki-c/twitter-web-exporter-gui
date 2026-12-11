@@ -23,3 +23,8 @@ class SyncProgressDialog(QDialog):
 		layout.addWidget(self.progress_bar)
 
 		self.setLayout(layout)
+
+	def keyPressEvent(self, event):
+		"""操作进行中不响应 Esc。不能改 reject：close() 内部也走它，改了窗口就关不掉了"""
+		if event.key() != Qt.Key_Escape:
+			super().keyPressEvent(event)

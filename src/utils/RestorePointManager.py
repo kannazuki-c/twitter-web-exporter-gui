@@ -5,15 +5,36 @@
 
 import os
 import json
+import logging
 import shutil
+import sqlite3
 from datetime import datetime, date
 from typing import List, Optional, Dict, Any
+
+logger = logging.getLogger(__name__)
+
+
+def copy_sqlite_db(src_path: str, dst_path: str):
+    """用 SQLite backup API 复制数据库：源库正在被写入（WAL 模式）时也能得到一致的副本"""
+    src_conn = sqlite3.connect(f'file:{src_path}?mode=ro', uri=True)
+    try:
+        dst_conn = sqlite3.connect(dst_path)
+        try:
+            src_conn.backup(dst_conn)
+            # 副本使用单文件模式，不依赖 -wal/-shm 伴随文件
+            dst_conn.execute('PRAGMA journal_mode=DELETE')
+        finally:
+            dst_conn.close()
+    finally:
+        src_conn.close()
 
 
 class RestorePointManager:
     """还原点管理器"""
     
     MANIFEST_FILENAME = "manifest.json"
+    # 自动创建的还原点默认保留数量（手动创建的不受影响）
+    DEFAULT_AUTO_KEEP = 20
     
     def __init__(self, base_dir: str = None):
         """初始化还原点管理器
@@ -59,7 +80,8 @@ class RestorePointManager:
         self, 
         name: str, 
         main_db_path: str, 
-        deleted_db_path: str
+        deleted_db_path: str,
+        auto: bool = False
     ) -> tuple[bool, str]:
         """创建还原点
         
@@ -67,6 +89,7 @@ class RestorePointManager:
             name: 还原点名称（同时作为文件夹名）
             main_db_path: 主数据库文件路径
             deleted_db_path: 删除库文件路径
+            auto: 是否为自动创建；自动创建的还原点超出保留数量时会清理最旧的
         
         Returns:
             (成功与否, 错误信息或还原点路径)
@@ -94,10 +117,10 @@ class RestorePointManager:
             deleted_db_dest = os.path.join(restore_point_dir, deleted_db_filename)
             
             if os.path.exists(main_db_path):
-                shutil.copy2(main_db_path, main_db_dest)
+                copy_sqlite_db(main_db_path, main_db_dest)
             
             if os.path.exists(deleted_db_path):
-                shutil.copy2(deleted_db_path, deleted_db_dest)
+                copy_sqlite_db(deleted_db_path, deleted_db_dest)
             
             # 创建清单文件
             manifest = {
@@ -105,16 +128,49 @@ class RestorePointManager:
                 "created_at": datetime.now().timestamp(),
                 "main_db_filename": main_db_filename,
                 "deleted_db_filename": deleted_db_filename,
+                "auto": bool(auto),
             }
             
             manifest_path = os.path.join(restore_point_dir, self.MANIFEST_FILENAME)
             with open(manifest_path, "w", encoding="utf-8") as f:
                 json.dump(manifest, f, ensure_ascii=False, indent=2)
+
+            if auto:
+                self.prune_auto_restore_points()
             
             return True, restore_point_dir
         
         except Exception as e:
+            logger.exception('创建还原点失败')
             return False, str(e)
+
+    def get_auto_keep_count(self) -> int:
+        """自动还原点保留数量（配置 restore_point.auto_keep，0 表示不限制）"""
+        try:
+            from app_config import load_config
+            return max(0, load_config().getint('restore_point', 'auto_keep', fallback=self.DEFAULT_AUTO_KEEP))
+        except Exception:
+            return self.DEFAULT_AUTO_KEEP
+
+    def prune_auto_restore_points(self) -> int:
+        """删除超出保留数量的自动还原点（从最旧的开始），返回删除数量"""
+        keep = self.get_auto_keep_count()
+        if keep <= 0:
+            return 0
+        autos = []
+        for point in self.list_restore_points():
+            manifest = self.read_manifest(point["folder_path"]) or {}
+            if manifest.get("auto"):
+                autos.append(point)
+        removed = 0
+        # list_restore_points 已按创建时间倒序排列
+        for point in autos[keep:]:
+            ok, _ = self.delete_restore_point(point["folder_path"])
+            if ok:
+                removed += 1
+        if removed:
+            logger.info('已清理 %d 个旧的自动还原点（保留 %d 个）', removed, keep)
+        return removed
     
     def list_restore_points(self) -> List[Dict[str, Any]]:
         """列出所有有效的还原点
@@ -192,15 +248,17 @@ class RestorePointManager:
             main_db_src = os.path.join(folder_path, main_db_filename)
             deleted_db_src = os.path.join(folder_path, deleted_db_filename)
             
+            # 用 backup API 写回：目标库是 WAL 模式，直接覆盖文件可能与残留的 -wal 不一致
             if os.path.exists(main_db_src):
-                shutil.copy2(main_db_src, main_db_path)
+                copy_sqlite_db(main_db_src, main_db_path)
             
             if os.path.exists(deleted_db_src):
-                shutil.copy2(deleted_db_src, deleted_db_path)
+                copy_sqlite_db(deleted_db_src, deleted_db_path)
             
             return True, manifest.get("name", "")
         
         except Exception as e:
+            logger.exception('从还原点还原失败')
             return False, str(e)
     
     def delete_restore_point(self, folder_path: str) -> tuple[bool, str]:

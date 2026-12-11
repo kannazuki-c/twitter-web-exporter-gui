@@ -4,7 +4,7 @@
 
 import os
 from database import TweetDatabase, is_tinydb_file
-from downloader import load_config
+from app_config import load_config
 
 # 初始化数据库（从配置文件读取）- 使用 SQLite
 # 如果配置的数据库文件扩展名是 .db 但内容是 TinyDB 格式，提示用户迁移

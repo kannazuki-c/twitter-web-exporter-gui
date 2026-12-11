@@ -1,0 +1,296 @@
+<!-- 作者列表对话框 -->
+<div x-cloak
+     x-show="authorsDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeAuthorsDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-3xl w-full mx-4 border border-gray-700 max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between mb-4">
+            <h3 class="text-xl font-bold text-white">
+                <span x-text="getTranslation('web_authors')"></span>
+                <span class="text-sm font-normal text-gray-400 ml-2" x-text="'(' + authorsTotal + ')'"></span>
+            </h3>
+            <button @click="closeAuthorsDialog()" class="text-gray-400 hover:text-white" :title="getTranslation('web_close')">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                </svg>
+            </button>
+        </div>
+        <div class="flex gap-2 mb-4">
+            <input type="text"
+                   x-model="authorsKeyword"
+                   @input.debounce.300ms="loadAuthors(1)"
+                   :placeholder="getTranslation('web_authors_search')"
+                   class="flex-1 min-w-0 px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white text-sm focus:outline-none focus:border-blue-500">
+            <select x-model="authorsSort"
+                    @change="loadAuthors(1)"
+                    class="px-2 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white text-sm focus:outline-none focus:border-blue-500">
+                <option value="tweets" x-text="getTranslation('web_authors_sort_tweets')"></option>
+                <option value="media" x-text="getTranslation('web_authors_sort_media')"></option>
+                <option value="recent" x-text="getTranslation('web_authors_sort_recent')"></option>
+                <option value="name" x-text="getTranslation('web_authors_sort_name')"></option>
+            </select>
+        </div>
+        <div class="flex-1 overflow-y-auto min-h-[12rem]" :class="authorsLoading ? 'opacity-50' : ''">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <template x-for="author in authors" :key="author.author_key">
+                    <button @click="openAuthor(author)"
+                            class="flex items-center gap-3 p-2 bg-gray-700/50 hover:bg-gray-700 rounded-lg text-left transition-colors">
+                        <img :src="getProfileImageUrl(author)"
+                             :alt="author.name"
+                             loading="lazy"
+                             class="w-10 h-10 rounded-full bg-gray-700 flex-shrink-0"
+                             @error="handleAvatarError($event, author)">
+                        <span class="flex-1 min-w-0">
+                            <span class="block text-white text-sm font-bold truncate" x-text="author.name"></span>
+                            <span class="block text-gray-400 text-xs truncate" x-text="'@' + author.screen_name"></span>
+                        </span>
+                        <span class="text-right text-xs text-gray-400 flex-shrink-0">
+                            <span class="block" x-text="getTranslation('web_authors_tweet_count').replace('{count}', author.tweet_count)"></span>
+                            <span class="block" x-text="getTranslation('web_authors_media_count').replace('{count}', author.media_count)"></span>
+                        </span>
+                    </button>
+                </template>
+            </div>
+            <p x-show="!authorsLoading && authors.length === 0"
+               class="text-gray-400 text-center py-8"
+               x-text="getTranslation('web_authors_empty')"></p>
+        </div>
+        <div x-show="authorsTotalPages > 1" class="flex items-center justify-center gap-3 mt-4">
+            <button @click="loadAuthors(authorsPage - 1)" :disabled="authorsPage <= 1"
+                    class="px-3 py-1 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm disabled:opacity-50"
+                    x-text="getTranslation('web_prev_page')"></button>
+            <span class="text-sm text-gray-400" x-text="authorsPage + '/' + authorsTotalPages"></span>
+            <button @click="loadAuthors(authorsPage + 1)" :disabled="authorsPage >= authorsTotalPages"
+                    class="px-3 py-1 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm disabled:opacity-50"
+                    x-text="getTranslation('web_next_page')"></button>
+        </div>
+    </div>
+</div>
+
+<!-- 标签列表对话框 -->
+<div x-cloak
+     x-show="tagsDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeTagsDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700 max-h-[90vh] flex flex-col">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_tags')"></h3>
+        <div class="flex-1 overflow-y-auto space-y-1">
+            <template x-for="tag in tags" :key="tag.id">
+                <div class="flex items-center gap-2 p-1 rounded-lg hover:bg-gray-700/50">
+                    <button @click="filterByTag(tag)" class="flex-1 min-w-0 flex items-center justify-between px-2 py-1 text-left">
+                        <span class="text-white text-sm truncate" x-text="tag.name"></span>
+                        <span class="text-gray-400 text-xs ml-2 flex-shrink-0" x-text="tag.tweet_count"></span>
+                    </button>
+                    <button x-show="isAdmin" @click="renameTag(tag)"
+                            class="px-2 py-1 text-xs text-gray-300 hover:text-white"
+                            x-text="getTranslation('web_tag_rename')"></button>
+                    <button x-show="isAdmin" @click="deleteTag(tag)"
+                            class="px-2 py-1 text-xs text-red-400 hover:text-red-300"
+                            x-text="getTranslation('web_delete')"></button>
+                </div>
+            </template>
+            <p x-show="tags.length === 0" class="text-gray-400 text-center py-6" x-text="getTranslation('web_tags_empty')"></p>
+        </div>
+        <button @click="closeTagsDialog()"
+                class="w-full mt-4 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                x-text="getTranslation('web_close')"></button>
+    </div>
+</div>
+
+<!-- 给推文加标签对话框 -->
+<div x-cloak
+     x-show="tagEditorOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeTagEditor()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700 max-h-[90vh] flex flex-col">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_tag_edit')"></h3>
+        <div class="flex gap-2 mb-4">
+            <input type="text"
+                   x-model="newTagName"
+                   maxlength="50"
+                   @keydown.enter="addNewTag()"
+                   :placeholder="getTranslation('web_tag_new_placeholder')"
+                   class="flex-1 min-w-0 px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white text-sm focus:outline-none focus:border-blue-500">
+            <button @click="addNewTag()"
+                    :disabled="!newTagName.trim()"
+                    class="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg transition-colors disabled:opacity-50"
+                    x-text="getTranslation('web_tag_add')"></button>
+        </div>
+        <div class="flex-1 overflow-y-auto flex flex-wrap gap-2 content-start min-h-[3rem]">
+            <template x-for="tag in tags" :key="tag.id">
+                <button @click="toggleTweetTag(tag)"
+                        class="px-3 py-1 rounded-full text-sm transition-colors"
+                        :class="tweetHasTag(tag) ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
+                        x-text="tag.name"></button>
+            </template>
+        </div>
+        <button @click="closeTagEditor()"
+                class="w-full mt-4 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                x-text="getTranslation('web_close')"></button>
+    </div>
+</div>
+
+<!-- 仪表盘对话框 -->
+<div x-cloak
+     x-show="dashboardDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeDashboard()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-lg w-full mx-4 border border-gray-700 max-h-[90vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_dashboard')"></h3>
+        <p x-show="dashboardLoading && !dashboard" class="text-gray-400 text-center py-8" x-text="getTranslation('web_loading')"></p>
+        <template x-if="dashboard">
+            <div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_dashboard_tweets')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatNumber(dashboard.tweets)"></div>
+                    </div>
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_authors')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatNumber(dashboard.authors)"></div>
+                    </div>
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_tags')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatNumber(dashboard.tags)"></div>
+                    </div>
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_dashboard_photos')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatNumber(dashboard.photos)"></div>
+                    </div>
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_dashboard_videos')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatNumber(dashboard.videos)"></div>
+                    </div>
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_dashboard_undownloaded')"></div>
+                        <div class="text-lg font-bold"
+                             :class="dashboard.undownloaded_photos + dashboard.undownloaded_videos > 0 ? 'text-yellow-400' : 'text-white'"
+                             x-text="formatNumber(dashboard.undownloaded_photos + dashboard.undownloaded_videos)"></div>
+                    </div>
+                </div>
+                <dl class="text-sm space-y-2 mb-4">
+                    <div class="flex justify-between gap-4">
+                        <dt class="text-gray-400" x-text="getTranslation('web_dashboard_disk')"></dt>
+                        <dd class="text-white text-right" x-text="formatBytes(dashboard.disk_usage.bytes) + ' / ' + formatNumber(dashboard.disk_usage.files)"></dd>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <dt class="text-gray-400" x-text="getTranslation('web_dashboard_database')"></dt>
+                        <dd class="text-white text-right" x-text="formatBytes(dashboard.database_size)"></dd>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <dt class="text-gray-400" x-text="getTranslation('web_dashboard_deleted')"></dt>
+                        <dd class="text-white text-right" x-text="formatNumber(dashboard.deleted_tweets)"></dd>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <dt class="text-gray-400" x-text="getTranslation('web_dashboard_last_capture')"></dt>
+                        <dd class="text-white text-right" x-text="formatDateTime(dashboard.last_bookmarked_at)"></dd>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <dt class="text-gray-400" x-text="getTranslation('web_dashboard_last_backup')"></dt>
+                        <dd class="text-white text-right" x-text="formatDateTime(dashboard.last_backup_at * 1000)"></dd>
+                    </div>
+                </dl>
+                <div x-show="activeJobs().length > 0" class="border-t border-gray-700 pt-3 mb-2">
+                    <div class="text-gray-400 text-xs mb-2" x-text="getTranslation('web_dashboard_jobs')"></div>
+                    <template x-for="job in activeJobs()" :key="job.kind">
+                        <div class="flex justify-between gap-4 text-sm py-1">
+                            <span class="text-white" x-text="job.name"></span>
+                            <span class="text-gray-400 text-right" x-text="job.state + (job.progress ? ' ' + job.progress : '')"></span>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </template>
+        <button @click="closeDashboard()"
+                class="w-full mt-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                x-text="getTranslation('web_close')"></button>
+    </div>
+</div>
+
+<!-- 导出 ZIP 对话框 -->
+<div x-cloak
+     x-show="exportDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeExportDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700 max-h-[90vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-white mb-3" x-text="getTranslation('web_export_zip')"></h3>
+        <p class="text-sm text-gray-300 mb-1"
+           x-text="getTranslation(viewMode === 'gallery' ? 'web_export_scope_gallery' : 'web_export_scope_timeline')"></p>
+        <p x-show="!exportHasFilter()" class="text-sm text-yellow-400 mb-1" x-text="getTranslation('web_export_unfiltered')"></p>
+        <p class="text-xs text-gray-500 mb-4" x-text="getTranslation('web_export_contents')"></p>
+
+        <label class="flex items-center space-x-2 text-sm text-gray-200 mb-4 cursor-pointer">
+            <input type="checkbox" x-model="exportIncludeMedia" @change="loadExportSummary()"
+                   class="w-4 h-4 rounded bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500">
+            <span x-text="getTranslation('web_export_include_media')"></span>
+        </label>
+
+        <p x-show="exportLoading" class="text-gray-400 text-center py-6" x-text="getTranslation('web_loading')"></p>
+        <p x-show="exportError" class="text-red-400 text-sm text-center py-4" x-text="exportError"></p>
+        <template x-if="exportSummary && !exportLoading">
+            <div class="mb-4">
+                <div class="grid grid-cols-3 gap-2">
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_export_tweets')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatNumber(exportSummary.tweets)"></div>
+                    </div>
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_export_media')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatNumber(exportSummary.media)"></div>
+                    </div>
+                    <div class="bg-gray-700/50 rounded-lg p-3">
+                        <div class="text-gray-400 text-xs" x-text="getTranslation('web_export_size')"></div>
+                        <div class="text-white text-lg font-bold" x-text="formatBytes(exportSummary.media_bytes)"></div>
+                    </div>
+                </div>
+                <p x-show="exportSummary.missing_media > 0" class="text-xs text-yellow-400 mt-2"
+                   x-text="getTranslation('web_export_missing').replace('{count}', exportSummary.missing_media)"></p>
+            </div>
+        </template>
+
+        <div class="flex space-x-3">
+            <button @click="closeExportDialog()"
+                    class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_cancel')"></button>
+            <button @click="startExport()"
+                    :disabled="exportLoading || !exportSummary || exportSummary.tweets === 0"
+                    class="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
+                    x-text="getTranslation('web_export_download')"></button>
+        </div>
+    </div>
+</div>

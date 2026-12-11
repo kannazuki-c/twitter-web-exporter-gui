@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="{{ current_lang or 'zh_CN' }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ i18n.get('access_login_page_title', '需要登录') }}</title>
+    <style>
+        :root {
+            color-scheme: dark;
+        }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", Arial, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            box-sizing: border-box;
+        }
+        .login-card {
+            width: 100%;
+            max-width: 420px;
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 12px;
+            padding: 24px;
+            box-sizing: border-box;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+        }
+        h1 {
+            margin: 0 0 8px;
+            font-size: 22px;
+        }
+        .hint {
+            margin: 0 0 18px;
+            color: #9ca3af;
+            font-size: 14px;
+            line-height: 1.45;
+        }
+        .error {
+            margin-bottom: 14px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #b91c1c;
+            background: rgba(185, 28, 28, 0.22);
+            color: #fecaca;
+            font-size: 14px;
+        }
+        .warning {
+            margin-bottom: 14px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #d97706;
+            background: rgba(217, 119, 6, 0.18);
+            color: #fde68a;
+            font-size: 14px;
+        }
+        .field {
+            margin-bottom: 14px;
+        }
+        label {
+            display: block;
+            margin-bottom: 6px;
+            color: #cbd5e1;
+            font-size: 14px;
+        }
+        input {
+            width: 100%;
+            box-sizing: border-box;
+            background: #0b1220;
+            color: #f8fafc;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 14px;
+            outline: none;
+        }
+        input:focus {
+            border-color: #60a5fa;
+            box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.2);
+        }
+        button {
+            width: 100%;
+            border: 0;
+            border-radius: 8px;
+            padding: 10px 12px;
+            background: #2563eb;
+            color: #ffffff;
+            font-size: 15px;
+            cursor: pointer;
+        }
+        button:hover {
+            background: #1d4ed8;
+        }
+    </style>
+</head>
+<body>
+    <div class="login-card">
+        <h1>{{ i18n.get('access_login_page_title', '需要登录') }}</h1>
+        <p class="hint">{{ i18n.get('access_login_web_hint', '') }}</p>
+
+        {% if not accounts_configured %}
+            <div class="warning">{{ i18n.get('access_login_no_accounts_web', '后台尚未配置登录账户，请联系管理员。') }}</div>
+        {% endif %}
+
+        {% if error_message %}
+            <div class="error">{{ error_message }}</div>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('auth.login') }}">
+            <input type="hidden" name="next" value="{{ next_path }}">
+            <div class="field">
+                <label for="username">{{ i18n.get('access_login_username_label', '账号：') }}</label>
+                <input id="username" name="username" type="text" autocomplete="username" autofocus>
+            </div>
+            <div class="field">
+                <label for="password">{{ i18n.get('access_login_password_label', '密码：') }}</label>
+                <input id="password" name="password" type="password" autocomplete="current-password">
+            </div>
+            <button type="submit">{{ i18n.get('access_login_submit', '登录') }}</button>
+        </form>
+    </div>
+</body>
+</html>

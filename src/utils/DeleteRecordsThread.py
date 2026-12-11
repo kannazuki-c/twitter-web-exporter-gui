@@ -1,23 +1,25 @@
 # -*- coding: utf-8 -*-
 # @Author: 神无月可乐
 # @Create at: 2025/12/13 01:04
+import logging
+
 from PySide6.QtCore import QThread, Signal
+
+logger = logging.getLogger(__name__)
 
 
 class DeleteRecordsThread(QThread):
-	finished = Signal(int)  # 传递删除的记录数量
+	done = Signal(int)  # 删除的记录数量
+	failed = Signal(str)
 
-	def __init__(self, records, db):
+	def __init__(self, doc_ids, db):
 		super().__init__()
-		self.records = records
+		self.doc_ids = doc_ids
 		self.db = db
 
 	def run(self):
-		need_delete_record_ids = [
-			record.get('doc_id') for record in self.records if record.get("_need_download") == 1
-		]
-		# 批量删除
-		if need_delete_record_ids:
-			self.db.remove(doc_ids=need_delete_record_ids)
-
-		self.finished.emit(len(need_delete_record_ids))  # 发送删除数量
+		try:
+			self.done.emit(self.db.remove(doc_ids=self.doc_ids))
+		except Exception as e:
+			logger.exception('删除记录失败')
+			self.failed.emit(str(e))

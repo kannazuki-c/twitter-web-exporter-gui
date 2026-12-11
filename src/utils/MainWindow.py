@@ -2,6 +2,7 @@
 # @Author: 神无月可乐
 # @Create at: 2025/12/13 01:18
 import os
+import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QScreen
@@ -12,22 +13,34 @@ from PySide6.QtWidgets import (
 	QComboBox, QGroupBox, QSpinBox, QFrame, QMenu
 )
 
+from app_config import load_config, update_config
+from aria2_manager import shutdown_global_aria2_manager
 from database import TweetDatabase, is_tinydb_file
-from downloader import init_global_aria2_manager, shutdown_global_aria2_manager, load_config, save_config, Aria2SettingsDialog, global_aria2_manager
+from downloader import Aria2SettingsDialog
 from i18n import t, set_language, get_language, get_available_languages
 import src.utils.globals as globals_module
 from src.utils.DatabaseViewerDialog import DatabaseViewerDialog
 from src.utils.JSONProcessorThread import JSONProcessorThread
 from src.utils.MediaDownloadCheckThread import MediaDownloadCheckThread
 from src.utils.Migration import MigrationDialog
-from src.utils.WebServerCheckThread import WebServerCheckThread
 from src.utils.ProfileImageCacheDialog import ProfileImageCacheDialog
 from src.utils.RestorePointManager import RestorePointManager
 from src.utils.RestorePointDialog import RestorePointInputDialog, RestorePointListDialog
-from webserver import start_web_server, stop_web_server, is_server_running, get_server_url, set_allow_delete
+from src.utils.BackupSettingsDialog import BackupSettingsDialog
+from src.utils.AccessControlDialog import AccessControlDialog
+from src.utils.BootTaskDialog import BootTaskDialog
+from src.utils.ServiceThreads import ServiceActionThread, ServiceMonitorThread
+from file_lock import FileLock
+from service_client import RUNNING, STARTING, STOPPED, ServiceClient, lock_file_path
+from services.access_control import (
+	normalize_whitelist_ips, normalize_login_accounts, encode_login_accounts, load_login_accounts, load_anonymous_role,
+	ACCOUNTS_CONFIG_KEY, ANONYMOUS_ROLE_CONFIG_KEY
+)
 
 
 class MainWindow(QMainWindow):
+	"""控制台：连接后台服务并显示它的状态。关闭窗口不影响服务"""
+
 	def __init__(self):
 		super().__init__()
 		self.setWindowTitle(t('app_title'))
@@ -60,6 +73,12 @@ class MainWindow(QMainWindow):
 		self.download_settings_action.triggered.connect(self.open_download_settings)
 		self.profile_cache_action = self.more_menu.addAction(t('profile_cache_btn'))
 		self.profile_cache_action.triggered.connect(self.open_profile_cache_dialog)
+		self.backup_settings_action = self.more_menu.addAction(t('backup_settings_menu'))
+		self.backup_settings_action.triggered.connect(self.open_backup_settings_dialog)
+		self.access_control_action = self.more_menu.addAction(t('access_control_menu'))
+		self.access_control_action.triggered.connect(self.open_access_control_dialog)
+		self.boot_task_action = self.more_menu.addAction(t('boot_task_menu'))
+		self.boot_task_action.triggered.connect(self.open_boot_task_dialog)
 		self.more_menu_btn.setMenu(self.more_menu)
 		
 		# Github 按钮
@@ -70,8 +89,9 @@ class MainWindow(QMainWindow):
 		lang_layout.addWidget(self.github_btn)
 
 
-		# 初始化 aria2 管理器
-		self.aria2_status_label = QLabel(t('starting_aria2'))
+		# aria2 由后台服务管理，这里只显示它上报的状态
+		self.aria2_status_label = QLabel(t('aria2_idle'))
+		self.aria2_status_label.setStyleSheet("color: gray;")
 		self.aria2_status_label.setAlignment(Qt.AlignCenter)
 
 		# 导入 JSON 按钮和拖放提示
@@ -196,6 +216,12 @@ class MainWindow(QMainWindow):
 		self.web_url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
 		web_url_layout.addWidget(self.web_url_label)
 
+		self.restart_web_btn = QPushButton(t('web_server_restart'))
+		self.restart_web_btn.setFixedWidth(60)
+		self.restart_web_btn.clicked.connect(self.restart_web_server)
+		self.restart_web_btn.setVisible(False)  # 仅在服务器已启动后显示
+		web_url_layout.addWidget(self.restart_web_btn)
+
 		self.open_url_btn = QPushButton(t('web_server_open_url'))
 		self.open_url_btn.setFixedWidth(60)
 		self.open_url_btn.clicked.connect(self.open_web_url)
@@ -209,6 +235,16 @@ class MainWindow(QMainWindow):
 		self.web_url_frame.setLayout(web_url_layout)
 		self.web_url_frame.setVisible(False)
 		web_server_layout.addWidget(self.web_url_frame)
+
+		# 服务进程信息：PID、内存、运行时长
+		self.service_detail_label = QLabel("")
+		self.service_detail_label.setStyleSheet("color: gray;")
+		web_server_layout.addWidget(self.service_detail_label)
+
+		self.service_hint_label = QLabel(t('service_detached_hint'))
+		self.service_hint_label.setStyleSheet("color: gray;")
+		self.service_hint_label.setWordWrap(True)
+		web_server_layout.addWidget(self.service_hint_label)
 
 		self.web_server_group.setLayout(web_server_layout)
 
@@ -236,6 +272,62 @@ class MainWindow(QMainWindow):
 		# 默认样式（检查中 - 灰色）
 		self._media_check_state = 'checking'  # 保存当前状态
 		self._update_media_check_style('checking')
+
+		# 视频缩略图任务容器
+		self.thumbnail_task_group = QGroupBox(t('thumbnail_task_title'))
+		thumbnail_layout = QVBoxLayout()
+
+		# 第一行：状态灯 + 状态文本 + 数量
+		thumbnail_row1 = QHBoxLayout()
+		self.thumbnail_task_indicator = QLabel("●")
+		self.thumbnail_task_indicator.setFixedWidth(20)
+		thumbnail_row1.addWidget(self.thumbnail_task_indicator)
+
+		self.thumbnail_task_label = QLabel(t('thumbnail_task_state_idle'))
+		self.thumbnail_task_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+		thumbnail_row1.addWidget(self.thumbnail_task_label, 1)
+
+		self.thumbnail_task_count_label = QLabel(
+			t('thumbnail_task_count', done=0, total=0, queued=0, processing=0, failed=0)
+		)
+		self.thumbnail_task_count_label.setStyleSheet("color: gray;")
+		thumbnail_row1.addWidget(self.thumbnail_task_count_label)
+		thumbnail_layout.addLayout(thumbnail_row1)
+
+		# 第二行：进度条
+		self.thumbnail_task_progress = QProgressBar()
+		self.thumbnail_task_progress.setRange(0, 100)
+		self.thumbnail_task_progress.setValue(0)
+		thumbnail_layout.addWidget(self.thumbnail_task_progress)
+
+		# 第三行：控制按钮
+		thumbnail_row2 = QHBoxLayout()
+		self.thumbnail_start_btn = QPushButton(t('thumbnail_task_start'))
+		self.thumbnail_start_btn.clicked.connect(self.start_thumbnail_tasks)
+		thumbnail_row2.addWidget(self.thumbnail_start_btn)
+
+		self.thumbnail_pause_btn = QPushButton(t('thumbnail_task_pause'))
+		self.thumbnail_pause_btn.clicked.connect(self.pause_thumbnail_tasks)
+		thumbnail_row2.addWidget(self.thumbnail_pause_btn)
+
+		self.thumbnail_resume_btn = QPushButton(t('thumbnail_task_resume'))
+		self.thumbnail_resume_btn.clicked.connect(self.resume_thumbnail_tasks)
+		thumbnail_row2.addWidget(self.thumbnail_resume_btn)
+
+		self.thumbnail_stop_btn = QPushButton(t('thumbnail_task_stop'))
+		self.thumbnail_stop_btn.clicked.connect(self.stop_thumbnail_tasks)
+		thumbnail_row2.addWidget(self.thumbnail_stop_btn)
+
+		self.thumbnail_delete_btn = QPushButton(t('thumbnail_task_delete'))
+		self.thumbnail_delete_btn.clicked.connect(self.delete_thumbnail_tasks)
+		thumbnail_row2.addWidget(self.thumbnail_delete_btn)
+
+		thumbnail_layout.addLayout(thumbnail_row2)
+		self.thumbnail_task_group.setLayout(thumbnail_layout)
+		self.thumbnail_task_group.setVisible(False)
+		self._thumbnail_task_state = 'idle'
+		self._update_thumbnail_task_style('idle', t('thumbnail_task_state_idle'))
+		self._set_thumbnail_buttons_enabled('idle', 0)
 
 		# 还原点管理器
 		self.restore_point_manager = RestorePointManager()
@@ -281,6 +373,7 @@ class MainWindow(QMainWindow):
 		layout.addWidget(self.restore_point_group)
 		layout.addWidget(self.web_server_group)
 		layout.addWidget(self.media_check_group)
+		layout.addWidget(self.thumbnail_task_group)
 		layout.addWidget(self.migrate_button)
 		layout.addWidget(self.open_db_button)
 
@@ -291,20 +384,27 @@ class MainWindow(QMainWindow):
 		self.setAcceptDrops(True)
 		self.thread = None
 
-		# Web 服务器启动检测相关
-		self._web_check_thread = None
-		self._web_server_url = ""
-
 		# 媒体下载检测线程
 		self._media_check_thread = None
 
-		# 延迟启动 aria2（避免阻塞 UI）
-		QTimer.singleShot(500, self.init_aria2)
+		# 后台服务
+		self.service = ServiceClient()
+		self._service_state = STOPPED
+		self._applied_state = STOPPED  # 界面当前显示的状态；操作进行中为 None
+		self._service_url = ""
+		self._service_status = {}
+		self._service_unresponsive = False
+		self._service_busy = False  # 正在执行启动、停止等操作
+		self._service_starting_by_us = False
+		self._service_actions = set()
+		self._service_monitor = ServiceMonitorThread(self.service)
+		self._service_monitor.updated.connect(self.on_service_update)
+		self._service_monitor.start()
 
 		# 检查是否有旧数据需要迁移
 		QTimer.singleShot(1000, self.check_migration_needed)
 
-		# 检查是否需要自动启动 Web 服务器
+		# 检查是否需要自动启动后台服务
 		QTimer.singleShot(1500, self.check_auto_start_web_server)
 
 	def on_language_changed(self, index):
@@ -312,8 +412,7 @@ class MainWindow(QMainWindow):
 		lang_code = self.lang_combo.itemData(index)
 		set_language(lang_code)
 		# 保存到配置
-		self.config.set('general', 'language', lang_code)
-		save_config(self.config)
+		self.config = update_config({'general': {'language': lang_code}})
 		# 刷新界面文本
 		self.refresh_ui_text()
 
@@ -324,8 +423,9 @@ class MainWindow(QMainWindow):
 
 	def open_download_settings(self):
 		"""打开下载设置对话框"""
-		dialog = Aria2SettingsDialog(global_aria2_manager, self)
+		dialog = Aria2SettingsDialog(self)
 		dialog.exec()
+		self.run_service_action(self.service.reload)
 
 	def refresh_ui_text(self):
 		"""刷新界面文本"""
@@ -342,23 +442,18 @@ class MainWindow(QMainWindow):
 		self.more_menu_btn.setText(t('more_menu'))
 		self.download_settings_action.setText(t('aria2_settings'))
 		self.profile_cache_action.setText(t('profile_cache_btn'))
+		self.backup_settings_action.setText(t('backup_settings_menu'))
+		self.access_control_action.setText(t('access_control_menu'))
+		self.boot_task_action.setText(t('boot_task_menu'))
 		# 更新 aria2 状态
-		if self.aria2_status_label.styleSheet() == "color: green;":
-			self.aria2_status_label.setText(t('aria2_started'))
-		elif self.aria2_status_label.styleSheet() == "color: red;":
-			self.aria2_status_label.setText(t('aria2_failed'))
-		else:
-			self.aria2_status_label.setText(t('starting_aria2'))
+		self._update_aria2_label()
 		# 更新 Web 服务器 UI
 		self.web_server_group.setTitle(t('web_server_btn'))
-		if is_server_running():
-			self.web_status_label.setText(t('web_server_status_on'))
-			self.web_server_btn.setText(t('web_server_stop_btn'))
-		else:
-			self.web_status_label.setText(t('web_server_status_off'))
-			self.web_server_btn.setText(t('web_server_btn'))
+		self.service_hint_label.setText(t('service_detached_hint'))
+		self._apply_service_state()
 		self.open_url_btn.setText(t('web_server_open_url'))
 		self.copy_url_btn.setText(t('web_server_copy_url'))
+		self.restart_web_btn.setText(t('web_server_restart'))
 		# 更新端口标签
 		self.port_label.setText(t('web_server_port_label'))
 		# 更新复选框文本
@@ -369,6 +464,17 @@ class MainWindow(QMainWindow):
 		self.media_check_refresh_btn.setText(t('media_check_refresh'))
 		# 更新媒体检查状态文本
 		self._update_media_check_style(self._media_check_state)
+		# 更新缩略图任务面板
+		self.thumbnail_task_group.setTitle(t('thumbnail_task_title'))
+		self.thumbnail_start_btn.setText(t('thumbnail_task_start'))
+		self.thumbnail_pause_btn.setText(t('thumbnail_task_pause'))
+		self.thumbnail_resume_btn.setText(t('thumbnail_task_resume'))
+		self.thumbnail_stop_btn.setText(t('thumbnail_task_stop'))
+		self.thumbnail_delete_btn.setText(t('thumbnail_task_delete'))
+		self._update_thumbnail_task_style(
+			self._thumbnail_task_state,
+			self._thumbnail_state_to_text(self._thumbnail_task_state)
+		)
 		# 更新还原点 UI
 		self.restore_point_group.setTitle(t('restore_point_group'))
 		self.auto_restore_checkbox.setText(t('restore_point_auto_create'))
@@ -386,26 +492,13 @@ class MainWindow(QMainWindow):
 		y = (screen.height() - self.height()) // 2
 		self.move(x, y)
 
-	def init_aria2(self):
-		"""初始化 aria2 守护进程"""
-		aria2_manager = init_global_aria2_manager()
-		if aria2_manager and aria2_manager.api:
-			self.aria2_status_label.setText(t('aria2_started'))
-			self.aria2_status_label.setStyleSheet("color: green;")
-		else:
-			self.aria2_status_label.setText(t('aria2_failed'))
-			self.aria2_status_label.setStyleSheet("color: red;")
-
 	def closeEvent(self, event):
-		"""窗口关闭事件"""
-		# 停止检测线程
-		if self._web_check_thread and self._web_check_thread.isRunning():
-			self._web_check_thread.stop()
-			self._web_check_thread.wait(1000)
-		# 停止 Web 服务器
-		if is_server_running():
-			stop_web_server()
-		# 关闭 aria2 守护进程
+		"""窗口关闭事件：只结束窗口自己的线程，后台服务继续运行"""
+		self._service_monitor.requestInterruption()
+		self._service_monitor.wait(3000)
+		for action in list(self._service_actions):
+			action.wait(5000)
+		# 只有在这个窗口里打开过下载窗口时才有属于窗口的 aria2
 		shutdown_global_aria2_manager()
 		event.accept()
 
@@ -469,8 +562,8 @@ class MainWindow(QMainWindow):
 			self.label.setText(t('json_error'))
 		else:
 			self.label.setText(t('process_complete', count=new_entries))
-			# 如果 web server 正在运行，检测是否有未下载的媒体
-			if is_server_running():
+			# 如果服务正在运行，检测是否有未下载的媒体
+			if self.is_service_running():
 				self.check_undownloaded_media()
 
 	def select_main_db(self):
@@ -487,19 +580,20 @@ class MainWindow(QMainWindow):
 			if not file_path.endswith('.sqlite'):
 				file_path += '.sqlite'
 
-			# 更新全局数据库实例
+			# TweetDatabase 会创建文件，必须在实例化之前判断
+			existed = os.path.exists(file_path)
+
+			# 更新全局数据库实例（路径也要同步，还原点按路径备份）
 			globals_module.db.close()
 			globals_module.db = TweetDatabase(file_path)
+			globals_module.main_db_path = file_path
 
-			# 保存到配置
-			self.config.set('database', 'main_db', file_path)
-			save_config(self.config)
+			self.config = update_config({'database': {'main_db': file_path}})
 
 			# 更新显示
 			self.db_path_label.setText(file_path)
 
-			# 判断是新建还是打开
-			if os.path.exists(file_path):
+			if existed:
 				QMessageBox.information(self, t('switch_success'), t('switched_to_db', path=file_path))
 			else:
 				QMessageBox.information(self, t('create_success'), t('created_db', path=file_path))
@@ -518,19 +612,20 @@ class MainWindow(QMainWindow):
 			if not file_path.endswith('.sqlite'):
 				file_path += '.sqlite'
 
-			# 更新全局数据库实例
+			# TweetDatabase 会创建文件，必须在实例化之前判断
+			existed = os.path.exists(file_path)
+
+			# 更新全局数据库实例（路径也要同步，还原点按路径备份）
 			globals_module.ddb.close()
 			globals_module.ddb = TweetDatabase(file_path)
+			globals_module.deleted_db_path = file_path
 
-			# 保存到配置
-			self.config.set('database', 'deleted_db', file_path)
-			save_config(self.config)
+			self.config = update_config({'database': {'deleted_db': file_path}})
 
 			# 更新显示
 			self.ddb_path_label.setText(file_path)
 
-			# 判断是新建还是打开
-			if os.path.exists(file_path):
+			if existed:
 				QMessageBox.information(self, t('switch_success'), t('switched_to_db', path=file_path))
 			else:
 				QMessageBox.information(self, t('create_success'), t('created_db', path=file_path))
@@ -562,131 +657,190 @@ class MainWindow(QMainWindow):
 		dialog = MigrationDialog(self)
 		dialog.exec()
 
+	def get_access_control_settings(self) -> tuple[bool, list[str], bool, list[dict]]:
+		"""读取访问控制配置"""
+		whitelist_enabled = self.config.getboolean('webserver', 'access_whitelist_enabled', fallback=False)
+		raw_ips = self.config.get('webserver', 'access_whitelist_ips', fallback='')
+		whitelist_ips = normalize_whitelist_ips(raw_ips)
+		login_enabled = self.config.getboolean('webserver', 'access_login_enabled', fallback=False)
+		login_accounts = load_login_accounts(self.config)
+		return whitelist_enabled, whitelist_ips, login_enabled, login_accounts
+
+	def save_access_control_settings(
+		self,
+		whitelist_enabled: bool,
+		whitelist_ips: list[str],
+		login_enabled: bool,
+		login_accounts: list[dict],
+		anonymous_role: str
+	):
+		"""保存访问控制配置并在运行中热更新"""
+		normalized_ips = normalize_whitelist_ips(whitelist_ips)
+		normalized_accounts = normalize_login_accounts(login_accounts)
+		self.config = update_config({'webserver': {
+			'access_whitelist_enabled': bool(whitelist_enabled),
+			'access_whitelist_ips': ','.join(normalized_ips),
+			'access_login_enabled': bool(login_enabled),
+			ACCOUNTS_CONFIG_KEY: encode_login_accounts(normalized_accounts),
+			ANONYMOUS_ROLE_CONFIG_KEY: anonymous_role,
+		}})
+
+		self.run_service_action(self.service.reload)
+
+	def is_service_running(self) -> bool:
+		return self._service_state == RUNNING
+
+	def run_service_action(self, action, on_completed=None):
+		"""在后台线程里执行一次服务操作"""
+		thread = ServiceActionThread(action)
+		self._service_actions.add(thread)
+		if on_completed:
+			thread.completed.connect(on_completed)
+		thread.finished.connect(lambda: self._service_actions.discard(thread))
+		thread.finished.connect(thread.deleteLater)
+		thread.start()
+
 	def check_auto_start_web_server(self):
-		"""检查配置并自动启动 Web 服务器"""
-		auto_start = self.config.getboolean('webserver', 'auto_start', fallback=False)
-		if auto_start and not is_server_running():
-			# 自动启动 Web 服务器
-			port = self.web_port_spinbox.value()
-			# 重新从配置文件加载路径，确保获取最新值
-			fresh_config = load_config()
-			media_path = fresh_config.get('download', 'base_path')
-			allow_delete = self.allow_delete_checkbox.isChecked()
+		"""配置了随程序启动时，打开窗口发现服务没运行就启动它"""
+		if self.config.getboolean('webserver', 'auto_start', fallback=False) and self._service_state == STOPPED:
+			self.start_service()
 
-			success, result = start_web_server(globals_module.db, media_path, port, deleted_db=globals_module.ddb, allow_delete=allow_delete)
+	def _begin_service_action(self, status_text: str):
+		"""操作期间界面保持“进行中”，操作结束后由下一次状态查询决定显示什么"""
+		self._service_busy = True
+		self._applied_state = None
+		self.update_web_server_ui_starting(status_text)
+		self.web_server_btn.setEnabled(False)
 
-			if success:
-				# 显示黄灯，进入第一阶段检测
-				self._web_server_url = result
-				self.update_web_server_ui_starting(t('web_server_starting'))
+	def start_service(self):
+		self._service_starting_by_us = True
+		self._begin_service_action(t('web_server_starting'))
+		self.run_service_action(self.service.start, self._on_service_action_done)
 
-				# 启动检测线程
-				self._web_check_thread = WebServerCheckThread(port, timeout_seconds=20)
-				self._web_check_thread.phase_completed.connect(self._on_web_check_phase_completed)
-				self._web_check_thread.timeout.connect(self._on_web_check_timeout)
-				self._web_check_thread.start()
+	def _confirm_interrupting_jobs(self) -> bool:
+		"""下载、备份等任务进行中时，停止服务前先确认"""
+		jobs = self._service_status.get('active_jobs') or []
+		if not jobs:
+			return True
+		reply = QMessageBox.question(
+			self, t('service_stop_confirm_title'),
+			t('service_stop_confirm_msg', jobs=', '.join(t(f'service_job_{job}') for job in jobs)),
+			QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+		)
+		return reply == QMessageBox.Yes
 
 	def toggle_web_server(self):
-		"""切换 Web 服务器状态"""
-		if is_server_running():
-			# 停止服务器
-			# 先停止检测线程（如果有）
-			if self._web_check_thread and self._web_check_thread.isRunning():
-				self._web_check_thread.stop()
-				self._web_check_thread.wait(1000)  # 等待最多1秒
-				self._web_check_thread = None
-			stop_web_server()
-			self.update_web_server_ui(False)
+		"""切换后台服务状态"""
+		if self._service_state == STOPPED:
+			self.start_service()
+			return
+		if not self._confirm_interrupting_jobs():
+			return
+		self._begin_service_action(t('service_stopping'))
+		self.run_service_action(self.service.stop, self._on_service_action_done)
+
+	def restart_web_server(self):
+		"""一键重启后台服务"""
+		if not self.is_service_running() or not self._confirm_interrupting_jobs():
+			return
+		self._service_starting_by_us = True
+		self._begin_service_action(t('web_server_starting'))
+		self.run_service_action(self.service.restart, self._on_service_action_done)
+
+	def _on_service_action_done(self, ok: bool, error: str):
+		self._service_busy = False
+		self.web_server_btn.setEnabled(True)
+		if not ok:
+			self._service_starting_by_us = False
+			QMessageBox.warning(self, t('error'), t('web_server_error', error=error))
+
+	def on_service_update(self, update: dict):
+		"""收到一次服务状态"""
+		state = update['state']
+		self._service_state = state
+		# 服务一时没响应时保留上一次的详情，比如正在进行的任务：停止前的确认要用到它
+		self._service_unresponsive = bool(update.get('stale'))
+		if not self._service_unresponsive:
+			self._service_status = update.get('status') or {}
+		if self._service_status.get('url'):
+			self._service_url = self._service_status['url']
+
+		self._update_aria2_label()
+		self._update_service_detail()
+		if self._service_busy:
+			return
+
+		became_running = state == RUNNING and self._applied_state != RUNNING
+		if state != self._applied_state:
+			self._apply_service_state()
+		if state == RUNNING:
+			if self._service_status.get('thumbnail'):
+				self._apply_thumbnail_status(self._service_status['thumbnail'])
+			if became_running:
+				self._service_starting_by_us = False
+				self.check_undownloaded_media()
+		elif state == STOPPED and self._service_starting_by_us:
+			# 进程起来过又退出了，比如端口被占用
+			self._service_starting_by_us = False
+			error = update.get('error') or t('service_start_failed_log')
+			QMessageBox.warning(self, t('error'), t('web_server_error', error=error))
+
+	def _apply_service_state(self):
+		self._applied_state = self._service_state
+		if self._service_state == RUNNING:
+			self.update_web_server_ui(True, self._service_url)
+		elif self._service_state == STARTING:
+			self.update_web_server_ui_starting(t('web_server_building_cache'))
 		else:
-			# 启动服务器
-			port = self.web_port_spinbox.value()
-			# 重新从配置文件加载路径，因为用户可能在数据库记录窗口中修改了路径
-			fresh_config = load_config()
-			media_path = fresh_config.get('download', 'base_path')
-			allow_delete = self.allow_delete_checkbox.isChecked()
+			self.update_web_server_ui(False)
 
-			success, result = start_web_server(globals_module.db, media_path, port, deleted_db=globals_module.ddb, allow_delete=allow_delete)
+	def _update_aria2_label(self):
+		if self._service_status.get('aria2'):
+			self.aria2_status_label.setText(t('aria2_started'))
+			self.aria2_status_label.setStyleSheet("color: green;")
+		else:
+			self.aria2_status_label.setText(t('aria2_idle'))
+			self.aria2_status_label.setStyleSheet("color: gray;")
 
-			if success:
-				# 显示黄灯，进入第一阶段检测
-				self._web_server_url = result
-				self.update_web_server_ui_starting(t('web_server_starting'))
-
-				# 启动检测线程
-				self._web_check_thread = WebServerCheckThread(port, timeout_seconds=20)
-				self._web_check_thread.phase_completed.connect(self._on_web_check_phase_completed)
-				self._web_check_thread.timeout.connect(self._on_web_check_timeout)
-				self._web_check_thread.start()
-			else:
-				QMessageBox.warning(
-					self,
-					t('error'),
-					t('web_server_error', error=result)
-				)
+	def _update_service_detail(self):
+		status = self._service_status
+		if not status:
+			self.service_detail_label.setText("")
+			return
+		minutes = int(max(0, time.time() - status.get('started_at', time.time())) // 60)
+		text = t(
+			'service_detail', pid=status.get('pid', ''), memory=status.get('memory_mb', 0),
+			hours=minutes // 60, minutes=minutes % 60
+		)
+		if self._service_unresponsive:
+			text += ' · ' + t('service_unresponsive')
+		self.service_detail_label.setText(text)
 
 	def on_allow_delete_changed(self, state):
 		"""允许删除状态改变时保存配置并更新服务器"""
 		# 使用 isChecked() 方法获取当前状态，更可靠
 		allow_delete = self.allow_delete_checkbox.isChecked()
 
-		# 保存到配置
-		if 'webserver' not in self.config.sections():
-			self.config.add_section('webserver')
-		self.config.set('webserver', 'allow_delete', str(allow_delete))
-		save_config(self.config)
+		self.config = update_config({'webserver': {'allow_delete': allow_delete}})
 
-		# 如果服务器正在运行，更新设置
-		if is_server_running():
-			set_allow_delete(allow_delete)
+		# 如果服务正在运行，让它重新读取设置
+		self.run_service_action(self.service.reload)
 
 	def on_auto_start_changed(self, state):
 		"""自动启动状态改变时保存配置"""
 		auto_start = self.auto_start_checkbox.isChecked()
 
-		# 保存到配置
-		if 'webserver' not in self.config.sections():
-			self.config.add_section('webserver')
-		self.config.set('webserver', 'auto_start', str(auto_start))
-		save_config(self.config)
+		self.config = update_config({'webserver': {'auto_start': auto_start}})
 
 	def on_port_changed(self, value):
 		"""端口改变时保存配置"""
-		# 保存到配置
-		if 'webserver' not in self.config.sections():
-			self.config.add_section('webserver')
-		self.config.set('webserver', 'port', str(value))
-		save_config(self.config)
+		self.config = update_config({'webserver': {'port': value}})
 
 	def on_reverse_insert_changed(self, state):
 		"""插入时反转顺序状态改变时保存配置"""
 		reverse_insert = self.reverse_insert_checkbox.isChecked()
 
-		# 保存到配置
-		self.config.set('general', 'reverse_insert', str(reverse_insert))
-		save_config(self.config)
-
-	def _on_web_check_phase_completed(self, phase: int):
-		"""检测阶段完成回调"""
-		if phase == 1:
-			# 服务可访问，进入第二阶段
-			self.update_web_server_ui_starting(t('web_server_building_cache'))
-		elif phase == 2:
-			# 缓存已就绪，显示绿灯
-			self._web_check_thread = None
-			self.update_web_server_ui(True, self._web_server_url)
-			# 检测是否有未下载的媒体
-			self.check_undownloaded_media()
-
-	def _on_web_check_timeout(self):
-		"""检测超时回调"""
-		self._web_check_thread = None
-		stop_web_server()
-		self.update_web_server_ui(False)
-		QMessageBox.warning(
-			self,
-			t('error'),
-			t('web_server_timeout')
-		)
+		self.config = update_config({'general': {'reverse_insert': reverse_insert}})
 
 	def update_web_server_ui_starting(self, status_text: str):
 		"""更新 Web 服务器 UI 为启动中状态（黄灯）"""
@@ -696,9 +850,11 @@ class MainWindow(QMainWindow):
 		self.web_server_btn.setText(t('web_server_stop_btn'))
 		self.web_server_btn.setEnabled(True)  # 允许用户取消启动
 		self.web_port_spinbox.setEnabled(False)
+		self.restart_web_btn.setVisible(False)
+		self.restart_web_btn.setEnabled(False)
 		self.open_url_btn.setEnabled(False)
 		self.copy_url_btn.setEnabled(False)
-		self.web_url_label.setText(self._web_server_url)
+		self.web_url_label.setText(self._service_url)
 		self.web_url_frame.setVisible(True)
 		# 禁用数据库切换按钮
 		self.db_select_button.setEnabled(False)
@@ -713,6 +869,8 @@ class MainWindow(QMainWindow):
 			self.web_server_btn.setText(t('web_server_stop_btn'))
 			self.web_server_btn.setEnabled(True)
 			self.web_port_spinbox.setEnabled(False)
+			self.restart_web_btn.setVisible(True)
+			self.restart_web_btn.setEnabled(True)
 			self.open_url_btn.setEnabled(True)
 			self.copy_url_btn.setEnabled(True)
 			self.web_url_label.setText(url)
@@ -720,6 +878,7 @@ class MainWindow(QMainWindow):
 			# 禁用数据库切换按钮
 			self.db_select_button.setEnabled(False)
 			self.ddb_select_button.setEnabled(False)
+			self.thumbnail_task_group.setVisible(True)
 		else:
 			self.web_status_indicator.setStyleSheet("color: #666666; font-size: 16px;")  # 灰色
 			self.web_status_label.setText(t('web_server_status_off'))
@@ -727,6 +886,8 @@ class MainWindow(QMainWindow):
 			self.web_server_btn.setText(t('web_server_btn'))
 			self.web_server_btn.setEnabled(True)
 			self.web_port_spinbox.setEnabled(True)
+			self.restart_web_btn.setVisible(False)
+			self.restart_web_btn.setEnabled(False)
 			self.open_url_btn.setEnabled(True)
 			self.copy_url_btn.setEnabled(True)
 			self.web_url_label.setText("")
@@ -734,23 +895,161 @@ class MainWindow(QMainWindow):
 			# 启用数据库切换按钮
 			self.db_select_button.setEnabled(True)
 			self.ddb_select_button.setEnabled(True)
+			self._reset_thumbnail_panel()
 
 	def open_web_url(self):
 		"""在浏览器中打开 Web 服务器 URL"""
 		import webbrowser
-		url = get_server_url()
-		if url:
-			webbrowser.open(url)
+		if self._service_url:
+			webbrowser.open(self._service_url)
 
 	def copy_web_url(self):
 		"""复制 Web 服务器 URL 到剪贴板"""
-		url = get_server_url()
-		if url:
+		if self._service_url:
 			clipboard = QApplication.clipboard()
-			clipboard.setText(url)
+			clipboard.setText(self._service_url)
 			# 短暂改变按钮文本作为反馈
 			self.copy_url_btn.setText("✓")
 			QTimer.singleShot(1000, lambda: self.copy_url_btn.setText(t('web_server_copy_url')))
+
+	def _thumbnail_state_to_text(self, state: str) -> str:
+		"""将缩略图任务状态映射到国际化文本"""
+		mapping = {
+			'idle': t('thumbnail_task_state_idle'),
+			'running': t('thumbnail_task_state_running'),
+			'paused': t('thumbnail_task_state_paused'),
+			'stopped': t('thumbnail_task_state_stopped'),
+			'completed': t('thumbnail_task_state_completed'),
+			'error': t('thumbnail_task_state_error')
+		}
+		return mapping.get(state, t('thumbnail_task_state_idle'))
+
+	def _update_thumbnail_task_style(self, state: str, label_text: str):
+		"""更新缩略图任务状态样式"""
+		self._thumbnail_task_state = state
+		self.thumbnail_task_label.setText(label_text)
+		if state == 'running':
+			self.thumbnail_task_indicator.setStyleSheet("color: #3B82F6; font-size: 16px;")
+			self.thumbnail_task_label.setStyleSheet("color: #3B82F6;")
+		elif state == 'paused':
+			self.thumbnail_task_indicator.setStyleSheet("color: #EAB308; font-size: 16px;")
+			self.thumbnail_task_label.setStyleSheet("color: #EAB308;")
+		elif state == 'completed':
+			self.thumbnail_task_indicator.setStyleSheet("color: #22C55E; font-size: 16px;")
+			self.thumbnail_task_label.setStyleSheet("color: #22C55E;")
+		elif state == 'error':
+			self.thumbnail_task_indicator.setStyleSheet("color: #EF4444; font-size: 16px;")
+			self.thumbnail_task_label.setStyleSheet("color: #EF4444;")
+		elif state == 'stopped':
+			self.thumbnail_task_indicator.setStyleSheet("color: #9CA3AF; font-size: 16px;")
+			self.thumbnail_task_label.setStyleSheet("color: #9CA3AF;")
+		else:
+			self.thumbnail_task_indicator.setStyleSheet("color: #666666; font-size: 16px;")
+			self.thumbnail_task_label.setStyleSheet("color: gray;")
+
+	def _set_thumbnail_buttons_enabled(self, state: str, total: int):
+		"""根据状态控制缩略图任务按钮可用性"""
+		running = state == 'running'
+		paused = state == 'paused'
+		has_tasks = total > 0
+		self.thumbnail_start_btn.setEnabled(not running)
+		self.thumbnail_pause_btn.setEnabled(running)
+		self.thumbnail_resume_btn.setEnabled(paused)
+		self.thumbnail_stop_btn.setEnabled(running or paused)
+		self.thumbnail_delete_btn.setEnabled(has_tasks)
+
+	def _execute_thumbnail_action(self, endpoint: str, action_text: str, payload: dict | None = None):
+		"""执行缩略图任务控制动作"""
+		if not self.is_service_running():
+			QMessageBox.warning(self, t('error'), t('thumbnail_task_server_required'))
+			return
+
+		def on_completed(ok, error):
+			# 成功时界面由下一次状态查询刷新
+			if not ok:
+				QMessageBox.warning(self, t('error'), t('thumbnail_task_action_failed', action=action_text, error=error or action_text))
+
+		self.run_service_action(
+			lambda: self.service.request(endpoint, method='POST', payload=payload, timeout=8.0), on_completed
+		)
+
+	def start_thumbnail_tasks(self):
+		self._execute_thumbnail_action('/api/thumbnail/start', t('thumbnail_task_start'))
+
+	def pause_thumbnail_tasks(self):
+		self._execute_thumbnail_action('/api/thumbnail/pause', t('thumbnail_task_pause'))
+
+	def resume_thumbnail_tasks(self):
+		self._execute_thumbnail_action('/api/thumbnail/resume', t('thumbnail_task_resume'))
+
+	def stop_thumbnail_tasks(self):
+		self._execute_thumbnail_action('/api/thumbnail/stop', t('thumbnail_task_stop'))
+
+	def delete_thumbnail_tasks(self):
+		reply = QMessageBox.question(
+			self,
+			t('thumbnail_task_delete_confirm_title'),
+			t('thumbnail_task_delete_confirm_msg'),
+			QMessageBox.Yes | QMessageBox.No,
+			QMessageBox.No
+		)
+		if reply != QMessageBox.Yes:
+			return
+		self._execute_thumbnail_action('/api/thumbnail/delete', t('thumbnail_task_delete'), payload={'delete_files': True})
+
+	def _apply_thumbnail_status(self, status: dict):
+		"""将 API 状态应用到 UI"""
+		if not isinstance(status, dict):
+			return
+
+		state = status.get('state', 'idle')
+		message = self._thumbnail_state_to_text(state)
+		raw_message = status.get('message') or ''
+		total = int(status.get('total', 0) or 0)
+		completed = int(status.get('completed', 0) or 0)
+		failed = int(status.get('failed', 0) or 0)
+		processing = int(status.get('processing', 0) or 0)
+		queued = int(status.get('queued', 0) or 0)
+		worker_count = int(status.get('worker_count', 0) or 0)
+
+		done = completed + failed
+		percent = int(done * 100 / total) if total > 0 else 0
+		if state == 'completed' and total > 0:
+			percent = 100
+		self.thumbnail_task_progress.setValue(max(0, min(100, percent)))
+
+		count_text = t(
+			'thumbnail_task_count',
+			done=done,
+			total=total,
+			queued=queued,
+			processing=processing,
+			failed=failed
+		)
+		self.thumbnail_task_count_label.setText(count_text)
+		self.thumbnail_task_count_label.setStyleSheet("color: gray;")
+
+		if not status.get('ffmpeg_available', True):
+			ffmpeg_error = status.get('ffmpeg_error') or 'ffmpeg not found'
+			message = t('thumbnail_task_ffmpeg_missing', error=ffmpeg_error)
+			state = 'error'
+		elif state == 'error' and raw_message:
+			message = t('thumbnail_task_state_error') + f": {raw_message}"
+		elif state in ('running', 'paused') and worker_count > 0:
+			message = f"{message} (x{worker_count})"
+
+		self._update_thumbnail_task_style(state, message)
+		self._set_thumbnail_buttons_enabled(state, total)
+
+	def _reset_thumbnail_panel(self):
+		"""服务停止时隐藏缩略图面板"""
+		self.thumbnail_task_group.setVisible(False)
+		self.thumbnail_task_progress.setValue(0)
+		self.thumbnail_task_count_label.setText(
+			t('thumbnail_task_count', done=0, total=0, queued=0, processing=0, failed=0)
+		)
+		self._update_thumbnail_task_style('idle', t('thumbnail_task_state_idle'))
+		self._set_thumbnail_buttons_enabled('idle', 0)
 
 	def check_undownloaded_media(self):
 		"""检测是否有未下载的媒体"""
@@ -761,20 +1060,17 @@ class MainWindow(QMainWindow):
 
 		# 如果已经有检测线程在运行，先停止它
 		if self._media_check_thread and self._media_check_thread.isRunning():
-			self._media_check_thread.wait(500)
+			return
 
 		# 显示检查中状态
 		self._update_media_check_style('checking')
 		self.media_check_group.setVisible(True)
 		self.media_check_refresh_btn.setEnabled(False)
 
-		# 从配置获取媒体路径和精准匹配设置
-		fresh_config = load_config()
-		media_path = fresh_config.get('download', 'base_path')
-		exact_match = fresh_config.getboolean('download', 'exact_match', fallback=False)
+		media_path = load_config().get('download', 'base_path')
 
 		# 启动检测线程
-		self._media_check_thread = MediaDownloadCheckThread(globals_module.db, media_path, exact_match)
+		self._media_check_thread = MediaDownloadCheckThread(globals_module.db, media_path, globals_module.ddb)
 		self._media_check_thread.result.connect(self._on_media_check_result)
 		self._media_check_thread.start()
 
@@ -814,23 +1110,61 @@ class MainWindow(QMainWindow):
 		dialog = ProfileImageCacheDialog(self)
 		dialog.exec()
 
+	def open_backup_settings_dialog(self):
+		"""打开备份设置对话框"""
+		dialog = BackupSettingsDialog(self)
+		dialog.exec()
+
+	def open_boot_task_dialog(self):
+		"""打开开机自启设置"""
+		dialog = BootTaskDialog(self)
+		dialog.exec()
+
+	def open_access_control_dialog(self):
+		"""打开访问控制对话框"""
+		whitelist_enabled, whitelist_ips, login_enabled, login_accounts = self.get_access_control_settings()
+		dialog = AccessControlDialog(
+			whitelist_enabled=whitelist_enabled,
+			whitelist_ips=whitelist_ips,
+			login_enabled=login_enabled,
+			login_accounts=login_accounts,
+			anonymous_role=load_anonymous_role(self.config),
+			parent=self
+		)
+		if dialog.exec():
+			(new_whitelist_enabled, new_whitelist_ips, new_login_enabled, new_login_accounts,
+				new_anonymous_role) = dialog.get_settings()
+			normalized_accounts = normalize_login_accounts(new_login_accounts)
+			if new_login_enabled and not normalized_accounts:
+				QMessageBox.warning(
+					self,
+					t('error'),
+					t('access_login_no_accounts')
+				)
+				return
+			self.save_access_control_settings(
+				new_whitelist_enabled,
+				new_whitelist_ips,
+				new_login_enabled,
+				normalized_accounts,
+				new_anonymous_role
+			)
+
 	def open_database_viewer(self):
 		# 使用局部变量而非实例属性，对话框关闭后可被正确回收
-		db_viewer = DatabaseViewerDialog()
+		db_viewer = DatabaseViewerDialog(
+			on_media_changed=lambda: self.run_service_action(self.service.refresh_media_index)
+		)
 		db_viewer.exec()
-		# 数据库记录窗口关闭后，如果 web server 正在运行，重新检测媒体状态
-		if is_server_running():
+		# 数据库记录窗口关闭后，如果服务正在运行，重新检测媒体状态
+		if self.is_service_running():
 			self.check_undownloaded_media()
 
 	def on_auto_restore_changed(self, state):
 		"""自动创建还原点状态改变时保存配置"""
 		auto_restore = self.auto_restore_checkbox.isChecked()
 
-		# 保存到配置
-		if 'restore_point' not in self.config.sections():
-			self.config.add_section('restore_point')
-		self.config.set('restore_point', 'auto_create', str(auto_restore))
-		save_config(self.config)
+		self.config = update_config({'restore_point': {'auto_create': auto_restore}})
 
 	def get_default_restore_point_name(self) -> str:
 		"""获取默认的还原点名称"""
@@ -870,7 +1204,8 @@ class MainWindow(QMainWindow):
 		success, result = self.restore_point_manager.create_restore_point(
 			name,
 			globals_module.main_db_path,
-			globals_module.deleted_db_path
+			globals_module.deleted_db_path,
+			auto=not show_dialog
 		)
 
 		if success:
@@ -891,8 +1226,8 @@ class MainWindow(QMainWindow):
 
 	def restore_from_point(self):
 		"""从还原点还原"""
-		# 检查 Web 服务器是否正在运行
-		if is_server_running():
+		# 还原会替换数据库文件，必须先停止后台服务
+		if self._service_state != STOPPED:
 			QMessageBox.warning(
 				self,
 				t('error'),
@@ -909,14 +1244,25 @@ class MainWindow(QMainWindow):
 		if not point:
 			return
 
-		# 执行还原
-		success, result = self.restore_point_manager.restore_from_point(
-			point["folder_path"],
-			globals_module.main_db_path,
-			globals_module.deleted_db_path,
-			globals_module.db,
-			globals_module.ddb
-		)
+		# 列表打开期间服务可能已经起来了（比如开机任务）。拿住服务的锁，还原期间它也启动不了
+		service_lock = FileLock(lock_file_path())
+		if not service_lock.acquire():
+			QMessageBox.warning(
+				self,
+				t('error'),
+				t('web_server_status_on') + '\n\n' + t('restore_point_stop_server_first')
+			)
+			return
+		try:
+			success, result = self.restore_point_manager.restore_from_point(
+				point["folder_path"],
+				globals_module.main_db_path,
+				globals_module.deleted_db_path,
+				globals_module.db,
+				globals_module.ddb
+			)
+		finally:
+			service_lock.release()
 
 		if success:
 			# 重新打开数据库

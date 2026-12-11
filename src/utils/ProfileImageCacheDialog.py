@@ -14,9 +14,8 @@ from PySide6.QtGui import QScreen
 
 from i18n import t
 import src.utils.globals as globals_module
-# 注意：必须使用 downloader 而非 src.downloader，因为 MainWindow 使用的是 downloader
-# Python 会将不同路径的导入视为不同模块，导致全局变量不共享
-import downloader as downloader_module
+from app_config import load_config
+from aria2_manager import append_aria2_failure_log, init_global_aria2_manager
 
 
 class ProfileImageDownloadThread(QThread):
@@ -40,8 +39,8 @@ class ProfileImageDownloadThread(QThread):
         self.method = method
         self._is_cancelled = False
         
-        # 获取全局 aria2 管理器（使用模块引用，确保获取最新的全局变量值）
-        self.aria2_manager = downloader_module.global_aria2_manager
+        # aria2 属于后台服务，窗口自己的实例只在需要下载时才启动
+        self.aria2_manager = init_global_aria2_manager()
         if self.aria2_manager is None:
             self.cancel()
 
@@ -66,7 +65,7 @@ class ProfileImageDownloadThread(QThread):
         total = len(self.users)
         
         # 加载 aria2 配置
-        config = downloader_module.load_config()
+        config = load_config()
         max_conn = config.get('aria2', 'max_connection_per_server')
         split = config.get('aria2', 'split')
         timeout = config.get('aria2', 'timeout')
@@ -115,13 +114,33 @@ class ProfileImageDownloadThread(QThread):
                 if download:
                     download_tasks[download.gid] = {
                         'user_id': user_id,
-                        'completed': False
+                        'completed': False,
+                        'url': url,
+                        'file_name': file_name,
                     }
                 else:
                     fail_count += 1
+                    append_aria2_failure_log(
+                        'profile_avatar',
+                        'add_uri_empty',
+                        url=url,
+                        download_dir=self.save_dir,
+                        file_name=file_name,
+                        record_id=user_id,
+                        detail='aria2 add_uris 未返回有效下载任务',
+                    )
                     self.item_result.emit(user_id, False, t('add_failed'))
             except Exception as e:
                 fail_count += 1
+                append_aria2_failure_log(
+                    'profile_avatar',
+                    'add_uri_exception',
+                    url=url,
+                    download_dir=self.save_dir,
+                    file_name=file_name,
+                    record_id=user_id,
+                    detail=str(e),
+                )
                 self.item_result.emit(user_id, False, str(e))
         
         # 发送初始进度（添加任务阶段已完成）
@@ -154,7 +173,23 @@ class ProfileImageDownloadThread(QThread):
                         fail_count += 1
                         task_info['completed'] = True
                         completed_gids.append(gid)
-                        error_msg = getattr(download, 'error_message', None) or t('download_failed', error='Unknown')
+                        raw_err = getattr(download, 'error_message', None) or ''
+                        if status == 'removed':
+                            kind = 'aria2_removed'
+                            error_msg = raw_err or 'aria2 任务状态为 removed'
+                        else:
+                            kind = 'aria2_error'
+                            error_msg = raw_err or t('download_failed', error='Unknown')
+                        append_aria2_failure_log(
+                            'profile_avatar',
+                            kind,
+                            gid=str(gid),
+                            url=task_info.get('url', ''),
+                            download_dir=self.save_dir,
+                            file_name=task_info.get('file_name', ''),
+                            record_id=task_info.get('user_id', ''),
+                            detail=error_msg,
+                        )
                         self.item_result.emit(task_info['user_id'], False, error_msg)
                 except Exception:
                     # 查询状态失败，跳过
@@ -310,29 +345,8 @@ class ProfileImageCacheDialog(QDialog):
         """加载所有用户信息并检查哪些头像未下载"""
         self.status_label.setText(t('profile_cache_loading'))
         
-        # 从数据库获取所有用户信息
-        all_tweets = globals_module.db.all()
-        
-        # 去重，收集所有用户
-        users_dict: Dict[str, Dict] = {}  # user_id -> user_info
-        
-        for tweet in all_tweets:
-            user_id = tweet.get('user_id', '')
-            if not user_id:
-                # 尝试从 metadata 中获取
-                metadata = tweet.get('metadata', {})
-                user_result = metadata.get('user_results', {}).get('result', {})
-                user_id = user_result.get('rest_id', '')
-            
-            if user_id and user_id not in users_dict:
-                users_dict[user_id] = {
-                    'user_id': user_id,
-                    'name': tweet.get('name', ''),
-                    'screen_name': tweet.get('screen_name', ''),
-                    'profile_image_url': tweet.get('profile_image_url', '')
-                }
-        
-        self.all_users = list(users_dict.values())
+        # 只读需要的列；解析全部 raw_data 会在 GUI 线程上卡住窗口
+        self.all_users = globals_module.db.list_user_profiles()
         
         # 检查哪些头像已下载
         downloaded_ids = self._get_downloaded_profile_ids()

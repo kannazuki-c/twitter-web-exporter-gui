@@ -1,0 +1,206 @@
+/* 禁止水平滚动和过度滚动效果 */
+html {
+    overflow-x: hidden;
+    overscroll-behavior-x: none;
+}
+
+body {
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+::-webkit-scrollbar-track {
+    background: #1a1a2e;
+}
+::-webkit-scrollbar-thumb {
+    background: #4a4a6a;
+    border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #5a5a7a;
+}
+
+/* 加载动画 */
+.loading-spinner {
+    border: 3px solid #3b82f6;
+    border-top: 3px solid transparent;
+    border-radius: 50%;
+    width: 40px;
+    height: 40px;
+    animation: spin 1s linear infinite;
+}
+@keyframes spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+/* 骨架屏（用于加载推文/媒体时的占位） */
+.skeleton {
+    position: relative;
+    overflow: hidden;
+    background-color: rgba(55, 65, 81, 0.7); /* 接近 Tailwind 的 gray-700 */
+}
+.skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+        90deg,
+        transparent,
+        rgba(255, 255, 255, 0.06),
+        transparent
+    );
+    animation: skeleton-shimmer 1.2s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer {
+    100% { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .skeleton::after {
+        animation: none;
+    }
+}
+
+/* 视频自适应 */
+video {
+    max-width: 100%;
+    height: auto;
+}
+
+/* PhotoSwipe 中的视频不受 max-width 限制，由 PhotoSwipe 控制尺寸 */
+.pswp video {
+    max-width: none;
+    height: auto;
+}
+
+/* 链接样式 */
+.tweet-text a {
+    color: #60a5fa;
+    text-decoration: none;
+}
+.tweet-text a:hover {
+    text-decoration: underline;
+}
+
+/* 精准定位推文：短暂高亮 */
+.tweet-focus-highlight {
+    outline: 2px solid rgba(96, 165, 250, 0.9);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.18);
+    border-color: rgba(96, 165, 250, 0.9) !important;
+}
+
+/* 精准定位推文：滚动贴顶时预留顶部间隔（避开 sticky 顶栏） */
+.tweet-anchor {
+    scroll-margin-top: 5rem;
+}
+
+/* 防止 Alpine.js 初始化前元素闪烁 */
+[x-cloak] {
+    display: none !important;
+}
+
+/* 模态框打开时禁止背景滚动 */
+html.modal-open {
+    overflow: hidden !important;
+}
+html.modal-open body {
+    overflow: hidden !important;
+    position: relative;
+}
+
+/* 画廊模式样式 */
+.gallery-view {
+    margin-left: -1rem;
+    margin-right: -1rem;
+    padding-left: 1rem;
+    padding-right: 1rem;
+}
+
+/* 画廊模式响应式列数 - 已移除 !important，改由 Alpine.js 内联样式控制 */
+/* 注意：不再使用媒体查询强制覆盖，用户可以自由调整列数 */
+
+/* PhotoSwipe 来源信息样式 */
+.pswp-source-info a:hover {
+    text-decoration: underline;
+}
+
+/* 灯箱底部的推文正文。收起时不拦截手势，只有里面的链接可以点 */
+.pswp-caption {
+    font-size: 14px;
+    line-height: 20px;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+}
+
+.pswp-caption a {
+    pointer-events: auto;
+}
+
+.pswp-caption.is-expanded {
+    display: block;
+    max-height: 40vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+    /* 展开后会盖到图片上，浅色图片上要读得清 */
+    padding: 8px 10px;
+    margin: 4px 0;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.72);
+}
+
+/* 手机横屏：与 gallery.js 的 COMPACT_VIEWPORT_HEIGHT 一致 */
+@media (max-height: 499px) {
+    .pswp-caption {
+        -webkit-line-clamp: 1;
+        line-clamp: 1;
+    }
+}
+
+.pswp-caption-toggle {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #60a5fa;
+    font-size: 12px;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.pswp-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 14px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    text-align: left;
+    text-decoration: none;
+}
+
+.pswp-menu-item:hover {
+    background: rgba(55, 65, 81, 0.8);
+}
+
+.pswp-menu-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}

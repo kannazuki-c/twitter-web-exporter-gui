@@ -1,0 +1,246 @@
+<!-- 下载媒体对话框 -->
+<div x-cloak
+     x-show="downloadDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeDownloadDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700 max-h-[85vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_download_title')"></h3>
+
+        <!-- 初始状态：显示待下载数量和配置 -->
+        <div x-show="downloadState === 'idle' || downloadState === 'loading' || downloadState === 'starting'">
+            <!-- 加载中 -->
+            <div x-show="downloadState === 'loading'" class="flex flex-col items-center py-8">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-gray-200" x-text="getTranslation('web_download_checking')"></p>
+            </div>
+
+            <!-- 提交中（等待后端/aria2 接受任务） -->
+            <div x-show="downloadState === 'starting'" class="flex flex-col items-center py-8">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-gray-200" x-text="getTranslation('web_download_starting')"></p>
+            </div>
+
+            <!-- 加载完成，显示待下载信息 -->
+            <div x-show="downloadState === 'idle'">
+                <p class="text-gray-300 mb-4" x-text="getTranslation('web_download_desc')"></p>
+
+                <!-- 待下载统计 -->
+                <div class="mb-4 p-3 bg-gray-900/50 border border-gray-700 rounded-lg">
+                    <div class="flex justify-between items-center mb-2"
+                         :class="downloadFirstPhotoTweetId ? 'cursor-pointer hover:bg-gray-800/70 rounded px-2 py-1 -mx-2 transition-colors' : ''"
+                         @click="downloadFirstPhotoTweetId ? locateFirstUndownloadedFromDownloadDialog('photo') : null">
+                        <span class="text-gray-400" x-text="getTranslation('web_download_photos')"></span>
+                        <span class="text-white font-semibold" x-text="downloadPhotoCount"></span>
+                    </div>
+                    <div class="flex justify-between items-center"
+                         :class="downloadFirstVideoTweetId ? 'cursor-pointer hover:bg-gray-800/70 rounded px-2 py-1 -mx-2 transition-colors' : ''"
+                         @click="downloadFirstVideoTweetId ? locateFirstUndownloadedFromDownloadDialog('video') : null">
+                        <span class="text-gray-400" x-text="getTranslation('web_download_videos')"></span>
+                        <span class="text-white font-semibold" x-text="downloadVideoCount"></span>
+                    </div>
+                </div>
+
+                <!-- 无需下载提示 -->
+                <div x-show="downloadPhotoCount === 0 && downloadVideoCount === 0"
+                     class="mb-4 p-3 bg-green-900/30 border border-green-700 rounded-lg text-green-300 text-center">
+                    <span x-text="getTranslation('web_download_all_done')"></span>
+                </div>
+
+                <!-- 批号输入 -->
+                <div x-show="downloadPhotoCount > 0 || downloadVideoCount > 0" class="mb-4">
+                    <label class="block text-sm text-gray-400 mb-1" x-text="getTranslation('web_download_batch')"></label>
+                    <div class="flex space-x-2">
+                        <input type="text"
+                               x-model="downloadBatchNumber"
+                               class="flex-1 px-4 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
+                               placeholder="1">
+                        <!-- 现有目录下拉框 -->
+                        <select x-show="downloadExistingDirs.length > 0"
+                                @change="onExistingDirSelect($event.target.value); $event.target.value = ''"
+                                class="px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-gray-400 text-sm focus:outline-none focus:border-blue-500 cursor-pointer">
+                            <option value="" x-text="getTranslation('web_download_existing_dirs')"></option>
+                            <template x-for="dir in downloadExistingDirs" :key="dir">
+                                <option :value="dir" x-text="dir"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <p class="text-xs text-gray-500 mt-1" x-text="getTranslation('web_download_batch_hint')"></p>
+                </div>
+
+                <!-- 下载类型选择 -->
+                <div x-show="downloadPhotoCount > 0 || downloadVideoCount > 0" class="mb-6 space-y-2">
+                    <label class="flex items-center space-x-3 cursor-pointer">
+                        <input type="radio" value="all" x-model="downloadType"
+                               class="w-4 h-4 text-blue-600 bg-gray-700 border-gray-600 focus:ring-blue-500">
+                        <span class="text-gray-200" x-text="getTranslation('web_download_type_all')"></span>
+                    </label>
+                    <label class="flex items-center space-x-3 cursor-pointer">
+                        <input type="radio" value="photo" x-model="downloadType"
+                               class="w-4 h-4 text-blue-600 bg-gray-700 border-gray-600 focus:ring-blue-500">
+                        <span class="text-gray-200" x-text="getTranslation('web_download_type_photo')"></span>
+                    </label>
+                    <label class="flex items-center space-x-3 cursor-pointer">
+                        <input type="radio" value="video" x-model="downloadType"
+                               class="w-4 h-4 text-blue-600 bg-gray-700 border-gray-600 focus:ring-blue-500">
+                        <span class="text-gray-200" x-text="getTranslation('web_download_type_video')"></span>
+                    </label>
+                </div>
+
+                <!-- pbs.twimg.com 404 兜底重试开关 -->
+                <div x-show="downloadPhotoCount > 0 || downloadVideoCount > 0" class="mb-6">
+                    <label class="flex items-start space-x-3 cursor-pointer">
+                        <input type="checkbox" x-model="downloadPbs404RetryEnabled"
+                               class="w-4 h-4 mt-1 text-blue-600 bg-gray-700 border-gray-600 focus:ring-blue-500">
+                        <div>
+                            <div class="text-gray-200" x-text="getTranslation('pbs_404_retry_enabled')"></div>
+                            <div class="text-xs text-gray-500 mt-1" x-text="getTranslation('pbs_404_retry_enabled_hint')"></div>
+                        </div>
+                    </label>
+                </div>
+
+                <div class="flex space-x-3">
+                    <button @click="startDownload()"
+                            :disabled="downloadPhotoCount === 0 && downloadVideoCount === 0"
+                            :class="{'opacity-50 cursor-not-allowed': downloadPhotoCount === 0 && downloadVideoCount === 0}"
+                            class="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors"
+                            x-text="getTranslation('web_download_start')">
+                    </button>
+                    <button @click="closeDownloadDialog()"
+                            class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                            x-text="getTranslation('web_cancel')">
+                    </button>
+                </div>
+            </div>
+
+            <!-- 提交中：仅允许取消/关闭，避免重复提交 -->
+            <div x-show="downloadState === 'starting'">
+                <button @click="closeDownloadDialog()"
+                        class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_cancel')">
+                </button>
+            </div>
+        </div>
+
+        <!-- 下载中状态 -->
+        <div x-show="downloadState === 'downloading'">
+            <div class="flex flex-col items-center py-8">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-gray-200 text-lg mb-2" x-text="getTranslation('web_download_progress')"></p>
+                <div class="w-full bg-gray-700 rounded-full h-3 mb-4">
+                    <div class="bg-green-500 h-3 rounded-full transition-all duration-300"
+                         :style="'width: ' + (downloadTotal > 0 ? ((downloadCompleted + downloadFailed) / downloadTotal * 100) : 0) + '%'"></div>
+                </div>
+                <div class="flex space-x-6 text-sm text-gray-400">
+                    <span x-text="getTranslation('web_download_total_count').replace('{count}', downloadTotal)"></span>
+                    <span class="text-green-400" x-text="getTranslation('web_download_completed').replace('{count}', downloadCompleted)"></span>
+                    <span class="text-red-400" x-text="getTranslation('web_download_failed_count').replace('{count}', downloadFailed)"></span>
+                </div>
+            </div>
+            <button @click="stopDownload()"
+                    class="w-full px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_download_stop')">
+            </button>
+        </div>
+
+        <!-- 完成状态 -->
+        <div x-show="downloadState === 'completed'">
+            <div class="flex flex-col items-center py-8">
+                <div class="text-green-500 text-6xl mb-4">✓</div>
+                <p class="text-gray-200 text-lg mb-2" x-text="getTranslation('web_download_complete')"></p>
+                <div class="flex space-x-6 text-sm text-gray-400">
+                    <span class="text-green-400" x-text="getTranslation('web_download_completed').replace('{count}', downloadCompleted)"></span>
+                    <span class="text-red-400" x-text="getTranslation('web_download_failed_count').replace('{count}', downloadFailed)"></span>
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <button @click="closeDownloadDialog(); resetDownloadState()"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_close')">
+                </button>
+                <button @click="refreshCache()"
+                        :disabled="isRefreshingCache"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" :class="{'animate-spin': isRefreshingCache}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span x-text="isRefreshingCache ? getTranslation('web_refreshing_cache') : getTranslation('web_refresh_cache')"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 错误状态 -->
+        <div x-show="downloadState === 'error'">
+            <div class="flex flex-col items-center py-8">
+                <div class="text-red-500 text-6xl mb-4">⚠️</div>
+                <p class="text-red-400 text-lg mb-2" x-text="getTranslation('web_download_error')"></p>
+                <p class="text-gray-400 text-sm" x-text="downloadError"></p>
+            </div>
+            <button @click="resetDownloadState(); loadDownloadTasks()"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_retry')">
+            </button>
+            <div class="flex gap-3 mt-3">
+                <button @click="closeDownloadDialog(); resetDownloadState()"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_close')">
+                </button>
+                <button @click="refreshCache()"
+                        :disabled="isRefreshingCache"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" :class="{'animate-spin': isRefreshingCache}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span x-text="isRefreshingCache ? getTranslation('web_refreshing_cache') : getTranslation('web_refresh_cache')"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 已停止状态 -->
+        <div x-show="downloadState === 'stopped'">
+            <div class="flex flex-col items-center py-8">
+                <p class="text-gray-400 text-lg" x-text="getTranslation('web_download_stopped')"></p>
+                <div class="flex space-x-6 text-sm text-gray-400 mt-2">
+                    <span class="text-green-400" x-text="getTranslation('web_download_completed').replace('{count}', downloadCompleted)"></span>
+                    <span class="text-red-400" x-text="getTranslation('web_download_failed_count').replace('{count}', downloadFailed)"></span>
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <button @click="closeDownloadDialog(); resetDownloadState()"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_close')">
+                </button>
+                <button @click="refreshCache()"
+                        :disabled="isRefreshingCache"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" :class="{'animate-spin': isRefreshingCache}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span x-text="isRefreshingCache ? getTranslation('web_refreshing_cache') : getTranslation('web_refresh_cache')"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 下载失败详情 -->
+        <div x-show="downloadFailed > 0 && ['downloading', 'completed', 'error', 'stopped'].includes(downloadState)"
+             class="mt-4 p-3 rounded-lg border border-red-800/60 bg-red-900/20">
+            <div class="text-red-300 text-sm font-medium mb-2" x-text="getTranslation('web_download_failed_reasons')"></div>
+            <div x-show="downloadFailedItems.length === 0" class="text-xs text-gray-400"
+                 x-text="getTranslation('web_download_failed_reasons_empty')"></div>
+            <div x-show="downloadFailedItems.length > 0" class="space-y-2 max-h-40 overflow-y-auto">
+                <template x-for="(item, idx) in downloadFailedItems" :key="(item.file_name || item.url || 'failed') + '-' + idx">
+                    <div class="rounded bg-gray-900/60 border border-gray-700 px-3 py-2">
+                        <div class="text-xs text-gray-300 break-all" x-text="item.file_name || item.url || getTranslation('web_download_failed_reason_unknown')"></div>
+                        <div class="text-xs text-red-300 mt-1 break-all" x-text="item.reason || getTranslation('web_download_failed_reason_unknown')"></div>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+</div>

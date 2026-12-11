@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # @Author: 神无月可乐
 # @Create at: 2025/12/13 01:05
+import logging
 import os
 
 from PySide6.QtCore import QThread, Signal
@@ -179,6 +180,6 @@ class MigrationThread(QThread):
 				progress_callback=lambda c, t: self.progress.emit(c, t)
 			)
 			self.completed.emit(migrated, skipped, errors)
-		except Exception as e:
-			print(f"迁移失败: {e}")
+		except Exception:
+			logging.getLogger(__name__).exception("迁移失败")
 			self.completed.emit(-1, -1, -1)

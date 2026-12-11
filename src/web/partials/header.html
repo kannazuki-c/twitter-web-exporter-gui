@@ -1,0 +1,176 @@
+<!-- 顶部导航栏 -->
+<header class="bg-gray-800 border-b border-gray-700 sticky top-0 z-40">
+    <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
+        <button @click="goToActivePage(1)" class="hover:opacity-80 transition-opacity cursor-pointer">
+            <img src="/favicon.ico" alt="TWEGUI" class="w-8 h-8">
+        </button>
+        <div class="flex items-center space-x-3">
+            <!-- 搜索按钮（时间线/画廊模式都显示） -->
+            <button x-show="!loading"
+                    @click="openSearchDialog()"
+                    class="p-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-colors"
+                    :class="{'ring-2 ring-blue-500': isSearchMode || isFilterMode}"
+                    :title="getTranslation('web_search')">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                </svg>
+            </button>
+            <!-- 时间线模式翻页按钮 -->
+            <div x-show="!loading && viewMode === 'timeline' && totalPages > 1" class="flex items-center space-x-1">
+                <button @click="goToPage(currentPage - 1)"
+                        :disabled="!hasPrev"
+                        :class="{'opacity-50 cursor-not-allowed': !hasPrev}"
+                        class="p-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-colors disabled:hover:bg-gray-700"
+                        :title="getTranslation('web_prev_page')">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                    </svg>
+                </button>
+                <!-- 页数显示 -->
+                <span class="text-xs text-gray-400 min-w-[3rem] text-center" x-text="currentPage + '/' + totalPages"></span>
+                <button @click="goToPage(currentPage + 1)"
+                        :disabled="!hasNext"
+                        :class="{'opacity-50 cursor-not-allowed': !hasNext}"
+                        class="p-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-colors disabled:hover:bg-gray-700"
+                        :title="getTranslation('web_next_page')">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                    </svg>
+                </button>
+            </div>
+            <!-- 画廊模式翻页按钮 -->
+            <div x-show="!loading && viewMode === 'gallery' && galleryTotalPages > 1" class="flex items-center space-x-1">
+                <button @click="goToGalleryPage(galleryPage - 1)"
+                        :disabled="!galleryHasPrev"
+                        :class="{'opacity-50 cursor-not-allowed': !galleryHasPrev}"
+                        class="p-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-colors disabled:hover:bg-gray-700"
+                        :title="getTranslation('web_prev_page')">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                    </svg>
+                </button>
+                <!-- 页数显示 -->
+                <span class="text-xs text-gray-400 min-w-[3rem] text-center" x-text="galleryPage + '/' + galleryTotalPages"></span>
+                <button @click="goToGalleryPage(galleryPage + 1)"
+                        :disabled="!galleryHasNext"
+                        :class="{'opacity-50 cursor-not-allowed': !galleryHasNext}"
+                        class="p-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-colors disabled:hover:bg-gray-700"
+                        :title="getTranslation('web_next_page')">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                    </svg>
+                </button>
+            </div>
+            <div class="text-sm text-gray-400">
+                <span x-show="viewMode === 'timeline'" x-text="formatTotalTweets()"></span>
+                <span x-show="viewMode === 'gallery'" x-text="getTranslation('web_gallery_total').replace('{count}', galleryTotalCount)"></span>
+            </div>
+            <!-- 更多菜单按钮（始终显示；加载中禁用，避免切换模式后消失） -->
+            <div class="relative" x-data="{ moreMenuOpen: false }" x-effect="if (loading) moreMenuOpen = false">
+                <button @click="if (!loading) moreMenuOpen = !moreMenuOpen"
+                        @click.away="moreMenuOpen = false"
+                        :disabled="loading"
+                        :class="loading ? 'opacity-50 cursor-not-allowed' : ''"
+                        class="p-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg border border-gray-600 transition-colors disabled:hover:bg-gray-700"
+                        :title="getTranslation('web_more_menu')">
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                        <circle cx="12" cy="5" r="2"></circle>
+                        <circle cx="12" cy="12" r="2"></circle>
+                        <circle cx="12" cy="19" r="2"></circle>
+                    </svg>
+                </button>
+                <!-- 下拉菜单 -->
+                <div x-show="moreMenuOpen && !loading"
+                     x-transition:enter="transition ease-out duration-100"
+                     x-transition:enter-start="transform opacity-0 scale-95"
+                     x-transition:enter-end="transform opacity-100 scale-100"
+                     x-transition:leave="transition ease-in duration-75"
+                     x-transition:leave-start="transform opacity-100 scale-100"
+                     x-transition:leave-end="transform opacity-0 scale-95"
+                     class="absolute right-0 top-full mt-1 w-48 bg-gray-800 border border-gray-700 rounded-lg shadow-lg z-50 overflow-hidden">
+                    <!-- 下载媒体按钮 -->
+                    <button x-show="isAdmin" @click="openDownloadDialog(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-green-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                        </svg>
+                        <span x-text="getTranslation('web_download_media')"></span>
+                    </button>
+                    <!-- 备份同步按钮 -->
+                    <button x-show="isAdmin" @click="openBackupDialog(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-purple-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                        </svg>
+                        <span x-text="getTranslation('web_backup_sync')"></span>
+                    </button>
+                    <!-- 分割线 -->
+                    <div x-show="isAdmin" class="border-t border-gray-700 my-1"></div>
+                    <!-- 作者 -->
+                    <button @click="openAuthorsDialog(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-cyan-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                        </svg>
+                        <span x-text="getTranslation('web_authors')"></span>
+                    </button>
+                    <!-- 标签 -->
+                    <button @click="openTagsDialog(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-purple-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path>
+                        </svg>
+                        <span x-text="getTranslation('web_tags')"></span>
+                    </button>
+                    <!-- 仪表盘 -->
+                    <button @click="openDashboard(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-green-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                        </svg>
+                        <span x-text="getTranslation('web_dashboard')"></span>
+                    </button>
+                    <!-- 导出当前筛选结果 -->
+                    <button @click="openExportDialog(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-orange-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path>
+                        </svg>
+                        <span x-text="getTranslation('web_export_zip')"></span>
+                    </button>
+                    <div class="border-t border-gray-700 my-1"></div>
+                    <!-- 模式切换按钮 -->
+                    <button @click="toggleViewMode(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-yellow-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <span class="w-4 h-4 flex flex-shrink-0 items-center justify-center">
+                            <svg x-show="viewMode === 'timeline'" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path>
+                            </svg>
+                            <svg x-show="viewMode === 'gallery'" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path>
+                            </svg>
+                        </span>
+                        <span x-text="viewMode === 'timeline' ? getTranslation('web_gallery_mode') : getTranslation('web_timeline_mode')"></span>
+                    </button>
+                    <!-- 设置按钮 -->
+                    <button @click="openSettingsDialog(); moreMenuOpen = false"
+                            class="w-full px-4 py-2.5 text-left text-sm text-gray-200 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z"></path>
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.4 15a7.97 7.97 0 00.1-1 7.97 7.97 0 00-.1-1l2-1.5-2-3.5-2.3 1a8.06 8.06 0 00-1.7-1L15 2h-6l-.4 3a8.06 8.06 0 00-1.7 1l-2.3-1-2 3.5 2 1.5a7.97 7.97 0 00-.1 1 7.97 7.97 0 00.1 1l-2 1.5 2 3.5 2.3-1a8.06 8.06 0 001.7 1L9 22h6l.4-3a8.06 8.06 0 001.7-1l2.3 1 2-3.5-2-1.5z"></path>
+                        </svg>
+                        <span x-text="getTranslation('web_settings')"></span>
+                    </button>
+                    <!-- 退出登录 -->
+                    <a x-show="loginEnabled" href="/logout"
+                       class="w-full px-4 py-2.5 text-left text-sm text-gray-400 hover:bg-gray-700 transition-colors flex items-center space-x-2">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                        </svg>
+                        <span class="truncate" x-text="getTranslation('web_logout') + (username ? ' (' + username + ')' : '')"></span>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</header>

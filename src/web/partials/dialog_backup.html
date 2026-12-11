@@ -1,0 +1,174 @@
+<!-- 备份同步对话框 -->
+<div x-cloak
+     x-show="backupDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeBackupDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-2xl w-full mx-4 border border-gray-700 max-h-[85vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_backup_check_title')"></h3>
+
+        <!-- 检查中状态 -->
+        <div x-show="backupState === 'checking'">
+            <div class="flex flex-col items-center py-8">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-gray-200" x-text="getTranslation('web_backup_checking')"></p>
+            </div>
+        </div>
+
+        <!-- 无目的地配置 -->
+        <div x-show="backupState === 'idle' && backupResults.length === 0">
+            <div class="flex flex-col items-center py-8">
+                <div class="text-gray-400 text-6xl mb-4">📁</div>
+                <p class="text-gray-400 text-center" x-text="getTranslation('web_backup_no_destinations')"></p>
+            </div>
+            <button @click="closeBackupDialog()"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_close')">
+            </button>
+        </div>
+
+        <!-- 检查完成，显示结果 -->
+        <div x-show="backupState === 'idle' && backupResults.length > 0">
+            <!-- 摘要 -->
+            <div class="mb-4 p-3 rounded-lg"
+                 :class="backupNeedsSyncCount > 0 ? 'bg-yellow-900/30 border border-yellow-700' : 'bg-green-900/30 border border-green-700'">
+                <span :class="backupNeedsSyncCount > 0 ? 'text-yellow-300' : 'text-green-300'"
+                      x-text="backupNeedsSyncCount > 0 ? getTranslation('web_backup_needs_sync').replace('{count}', backupNeedsSyncCount) : getTranslation('web_backup_all_synced')"></span>
+            </div>
+
+            <!-- 目的地列表 -->
+            <div class="space-y-4 mb-6">
+                <template x-for="result in backupResults" :key="result.path">
+                    <div class="p-4 bg-gray-900/50 border border-gray-700 rounded-lg">
+                        <!-- 目的地路径和状态 -->
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-white font-medium break-all" x-text="result.path"></span>
+                            <span class="px-2 py-0.5 text-xs rounded-full"
+                                  :class="{
+                                      'bg-green-900/50 text-green-300': !result.needs_sync && result.accessible,
+                                      'bg-yellow-900/50 text-yellow-300': result.needs_sync && result.accessible,
+                                      'bg-red-900/50 text-red-300': !result.accessible
+                                  }"
+                                  x-text="!result.accessible ? getTranslation('web_backup_dest_inaccessible') : (result.needs_sync ? getTranslation('web_backup_dest_needs_sync') : getTranslation('web_backup_dest_synced'))">
+                            </span>
+                        </div>
+
+                        <!-- 缺失文件列表（可折叠） -->
+                        <div x-show="result.missing_files && result.missing_files.length > 0" class="mt-2">
+                            <details class="text-sm">
+                                <summary class="text-gray-400 cursor-pointer hover:text-gray-300">
+                                    <span x-text="getTranslation('web_backup_missing_files') + ' (' + result.missing_files.length + ')'"></span>
+                                </summary>
+                                <ul class="mt-2 ml-4 text-gray-500 text-xs max-h-32 overflow-y-auto">
+                                    <template x-for="file in result.missing_files" :key="file">
+                                        <li class="truncate" x-text="file"></li>
+                                    </template>
+                                </ul>
+                            </details>
+                        </div>
+
+                        <!-- 哈希不匹配文件列表 -->
+                        <div x-show="result.hash_mismatch && result.hash_mismatch.length > 0" class="mt-2">
+                            <details class="text-sm">
+                                <summary class="text-gray-400 cursor-pointer hover:text-gray-300">
+                                    <span x-text="getTranslation('web_backup_hash_mismatch') + ' (' + result.hash_mismatch.length + ')'"></span>
+                                </summary>
+                                <ul class="mt-2 ml-4 text-gray-500 text-xs">
+                                    <template x-for="file in result.hash_mismatch" :key="file">
+                                        <li class="truncate" x-text="file"></li>
+                                    </template>
+                                </ul>
+                            </details>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <!-- 按钮 -->
+            <div class="flex space-x-3">
+                <button @click="startBackupSync()"
+                        :disabled="backupNeedsSyncCount === 0"
+                        :class="{'opacity-50 cursor-not-allowed': backupNeedsSyncCount === 0}"
+                        class="flex-1 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_backup_sync_now')">
+                </button>
+                <button @click="closeBackupDialog()"
+                        class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_cancel')">
+                </button>
+            </div>
+        </div>
+
+        <!-- 同步中状态 -->
+        <div x-show="backupState === 'syncing'">
+            <div class="flex flex-col items-center py-8">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-gray-200 text-lg mb-2" x-text="getTranslation('web_backup_syncing')"></p>
+                <div class="w-full bg-gray-700 rounded-full h-3 mb-4">
+                    <div class="bg-purple-500 h-3 rounded-full transition-all duration-300"
+                         :style="'width: ' + backupOverallPercentage + '%'"></div>
+                </div>
+                <div class="text-sm text-gray-400 text-center">
+                    <p x-text="getTranslation('web_backup_overall_percent').replace('{percent}', Math.round(backupOverallPercentage))"></p>
+                    <p class="mt-1" x-text="getTranslation('web_backup_dest_progress').replace('{current}', backupCompleted).replace('{total}', backupTotal)"></p>
+                    <p class="text-xs text-gray-500" x-show="backupCurrentTotalFiles > 0"
+                       x-text="getTranslation('web_backup_step_progress').replace('{current}', backupCurrentCompletedFiles).replace('{total}', backupCurrentTotalFiles)"></p>
+                    <p class="text-xs text-gray-500" x-show="backupMessage" x-text="backupMessage"></p>
+                    <p class="mt-1 truncate max-w-md" x-text="backupCurrentDest ? getTranslation('web_backup_current_dest').replace('{dest}', backupCurrentDest) : ''"></p>
+                    <p class="text-xs text-gray-500 truncate max-w-md" x-text="backupCurrentFile ? getTranslation('web_backup_current_file').replace('{file}', backupCurrentFile) : ''"></p>
+                </div>
+            </div>
+            <button @click="cancelBackupSync()"
+                    class="w-full px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_cancel')">
+            </button>
+        </div>
+
+        <!-- 完成状态 -->
+        <div x-show="backupState === 'completed'">
+            <div class="flex flex-col items-center py-8">
+                <div class="text-green-500 text-6xl mb-4">✓</div>
+                <p class="text-gray-200 text-lg" x-text="getTranslation('web_backup_complete')"></p>
+            </div>
+            <button @click="closeBackupDialog(); resetBackupState()"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_close')">
+            </button>
+        </div>
+
+        <!-- 错误状态 -->
+        <div x-show="backupState === 'error'">
+            <div class="flex flex-col items-center py-8">
+                <div class="text-red-500 text-6xl mb-4">⚠️</div>
+                <p class="text-red-400 text-lg mb-2" x-text="getTranslation('web_backup_error').replace('{error}', backupError)"></p>
+            </div>
+            <div class="flex space-x-3">
+                <button @click="resetBackupState(); checkBackupStatus()"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_retry')">
+                </button>
+                <button @click="closeBackupDialog(); resetBackupState()"
+                        class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                        x-text="getTranslation('web_close')">
+                </button>
+            </div>
+        </div>
+
+        <!-- 已取消状态 -->
+        <div x-show="backupState === 'cancelled'">
+            <div class="flex flex-col items-center py-8">
+                <p class="text-gray-400 text-lg" x-text="getTranslation('web_backup_cancelled')"></p>
+            </div>
+            <button @click="closeBackupDialog(); resetBackupState()"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_close')">
+            </button>
+        </div>
+    </div>
+</div>

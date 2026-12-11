@@ -1,0 +1,6 @@
+# 强制所有文本文件使用 LF 换行符
+* text=auto eol=lf
+
+# 明确指定 Python 和 JSON 文件为 LF
+*.py text eol=lf
+*.json text eol=lf

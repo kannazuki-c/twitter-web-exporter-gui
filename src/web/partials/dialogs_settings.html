@@ -1,0 +1,234 @@
+<!-- 设置对话框 -->
+<div x-cloak
+     x-show="settingsDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="if (!integrityDialogOpen) closeSettingsDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700 max-h-[85vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_settings_title')"></h3>
+
+        <!-- 第一个设置项：筛选此作者推文的字段 -->
+        <div class="mb-6">
+            <div class="text-gray-200 mb-2" x-text="getTranslation('web_settings_filter_by_author')"></div>
+            <div class="text-gray-400 text-sm mb-3" x-text="getTranslation('web_settings_filter_by_author_hint')"></div>
+            <div class="flex items-center space-x-2">
+                <span class="text-gray-400 text-sm shrink-0" x-text="getTranslation('web_settings_field')"></span>
+                <select x-model="authorFilterField"
+                        class="flex-1 px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:outline-none focus:border-blue-500">
+                    <option value="screen_name" x-text="getTranslation('web_settings_field_screen_name')"></option>
+                    <option value="name" x-text="getTranslation('web_settings_field_name')"></option>
+                    <option value="user_id" x-text="getTranslation('web_settings_field_user_id')"></option>
+                </select>
+            </div>
+        </div>
+
+        <!-- 第二个设置项：浏览器缓存策略（媒体文件） -->
+        <div class="mb-6">
+            <div class="text-gray-200 mb-2" x-text="getTranslation('web_settings_media_cache')"></div>
+            <div class="text-gray-400 text-sm mb-3" x-text="getTranslation('web_settings_media_cache_hint')"></div>
+            <div class="flex items-center space-x-2">
+                <span class="text-gray-400 text-sm shrink-0" x-text="getTranslation('web_settings_cache_policy')"></span>
+                <select x-model="mediaCachePolicy"
+                        class="flex-1 px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:outline-none focus:border-blue-500">
+                    <option value="maxage" x-text="getTranslation('web_settings_cache_maxage')"></option>
+                    <option value="immutable" x-text="getTranslation('web_settings_cache_immutable')"></option>
+                    <option value="no_store" x-text="getTranslation('web_settings_cache_no_store')"></option>
+                </select>
+            </div>
+        </div>
+
+        <!-- 第三个设置项：内容重载后自动回到顶部 -->
+        <label class="mb-6 flex items-start space-x-3 cursor-pointer">
+            <input type="checkbox"
+                   x-model="autoScrollTopAfterReload"
+                   class="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500 focus:ring-offset-0">
+            <div>
+                <div class="text-gray-200" x-text="getTranslation('web_settings_auto_scroll_top')"></div>
+                <div class="text-gray-400 text-sm" x-text="getTranslation('web_settings_auto_scroll_top_hint')"></div>
+            </div>
+        </label>
+
+        <!-- 第四个设置项：头像来源 -->
+        <div class="mb-6">
+            <div class="text-gray-200 mb-2" x-text="getTranslation('web_avatar_source')"></div>
+            <div class="flex items-center space-x-2">
+                <select x-model="avatarSource"
+                        class="flex-1 px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:outline-none focus:border-blue-500">
+                    <option value="local" x-text="getTranslation('web_avatar_source_local')"></option>
+                    <option value="twitter" x-text="getTranslation('web_avatar_source_twitter')"></option>
+                    <option value="mixed" x-text="getTranslation('web_avatar_source_mixed')"></option>
+                </select>
+            </div>
+        </div>
+
+        <!-- 第五个设置项：重置设置 -->
+        <div class="mb-6">
+            <button @click="openResetConfirmDialog()"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-lg transition-colors"
+                    x-text="getTranslation('web_reset_settings')">
+            </button>
+        </div>
+
+        <!-- 媒体完整性检查 -->
+        <div x-show="isAdmin" class="mb-6">
+            <div class="text-gray-200 mb-2" x-text="getTranslation('web_integrity_title')"></div>
+            <div class="text-gray-400 text-sm mb-3" x-text="getTranslation('web_integrity_hint')"></div>
+            <div class="flex gap-2">
+                <button @click="openIntegrityDialog('quick')"
+                        :disabled="integrityState === 'running' || integrityDeleting"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors"
+                        x-text="getTranslation('web_integrity_quick')">
+                </button>
+                <button @click="openIntegrityDialog('deep')"
+                        :disabled="integrityState === 'running' || integrityDeleting"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors"
+                        x-text="getTranslation('web_integrity_deep')">
+                </button>
+            </div>
+        </div>
+
+        <!-- 服务器操作：重载 / 重启 -->
+        <div x-show="isAdmin" class="mb-6 space-y-2">
+            <div class="text-gray-200 mb-2" x-text="getTranslation('web_settings_server_actions')"></div>
+            <div class="flex gap-2">
+                <button @click="refreshCache()"
+                        :disabled="isRefreshingCache"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" :class="{'animate-spin': isRefreshingCache}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span x-text="isRefreshingCache ? getTranslation('web_refreshing_cache') : getTranslation('web_refresh_cache')"></span>
+                </button>
+                <button @click="restartServer()"
+                        :disabled="isRestarting"
+                        class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" :class="{'animate-spin': isRestarting}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span x-text="isRestarting ? getTranslation('web_restarting') : getTranslation('web_restart_server')"></span>
+                </button>
+            </div>
+            <button @click="restartMainApp()"
+                    :disabled="isRestartingMainApp"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:opacity-50 text-gray-200 rounded-lg transition-colors flex items-center justify-center gap-2">
+                <svg class="w-4 h-4" :class="{'animate-spin': isRestartingMainApp}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                </svg>
+                <span x-text="isRestartingMainApp ? getTranslation('web_restarting_main_app') : getTranslation('web_restart_main_app')"></span>
+            </button>
+        </div>
+
+        <button @click="closeSettingsDialog()"
+                class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                x-text="getTranslation('web_close')">
+        </button>
+    </div>
+</div>
+
+<!-- 媒体完整性检查对话框 -->
+<div x-cloak
+     x-show="integrityDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="if (integrityDialogOpen) closeIntegrityDialog()"
+     class="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-2xl w-full mx-4 border border-gray-700 max-h-[85vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_integrity_title')"></h3>
+
+        <!-- 检查中 -->
+        <div x-show="integrityState === 'running'">
+            <div class="flex flex-col items-center py-6">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-gray-200 mb-2" x-text="getTranslation('web_integrity_checking')"></p>
+                <div class="w-full bg-gray-700 rounded-full h-3 mb-3">
+                    <div class="bg-blue-500 h-3 rounded-full transition-all duration-300"
+                         :style="'width: ' + (integrityTotal > 0 ? (integrityChecked / integrityTotal * 100) : 0) + '%'"></div>
+                </div>
+                <div class="flex space-x-6 text-sm text-gray-400">
+                    <span x-text="getTranslation('web_integrity_progress').replace('{checked}', integrityChecked).replace('{total}', integrityTotal)"></span>
+                    <span class="text-red-400" x-text="getTranslation('web_integrity_failed_count').replace('{count}', integrityFailed)"></span>
+                </div>
+            </div>
+            <button @click="cancelIntegrityCheck()"
+                    class="w-full px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_cancel')">
+            </button>
+        </div>
+
+        <!-- 错误 -->
+        <div x-show="integrityState === 'error'">
+            <div class="flex flex-col items-center py-6">
+                <div class="text-red-500 text-6xl mb-4">⚠️</div>
+                <p class="text-red-400 text-lg text-center"
+                   x-text="getTranslation('web_integrity_error').replace('{error}', integrityError || getTranslation('web_unknown_error'))"></p>
+            </div>
+            <button @click="closeIntegrityDialog()"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_close')">
+            </button>
+        </div>
+
+        <!-- 完成 / 取消后的结果 -->
+        <div x-show="integrityState === 'completed' || integrityState === 'cancelled'">
+            <div x-show="integrityState === 'cancelled'" class="mb-4 p-3 bg-gray-900/50 border border-gray-700 rounded-lg text-gray-300 text-center"
+                 x-text="getTranslation('web_integrity_cancelled')"></div>
+            <div x-show="integrityItems.length === 0" class="flex flex-col items-center py-6">
+                <div class="text-green-500 text-6xl mb-4">✓</div>
+                <p class="text-gray-200 text-lg" x-text="getTranslation('web_integrity_all_ok')"></p>
+                <p class="text-sm text-gray-400 mt-2"
+                   x-text="getTranslation('web_integrity_progress').replace('{checked}', integrityChecked).replace('{total}', integrityTotal)"></p>
+            </div>
+            <div x-show="integrityItems.length > 0">
+                <div class="flex items-center justify-between mb-3">
+                    <label class="flex items-center space-x-2 cursor-pointer">
+                        <input type="checkbox"
+                               class="w-4 h-4 text-blue-600 bg-gray-700 border-gray-600 rounded focus:ring-blue-500"
+                               :checked="integrityItems.length > 0 && integritySelectedPaths.length === integrityItems.length"
+                               @change="toggleIntegritySelectAll($event.target.checked)">
+                        <span class="text-gray-200 text-sm" x-text="getTranslation('web_integrity_select_all')"></span>
+                    </label>
+                    <span class="text-sm text-red-400"
+                          x-text="getTranslation('web_integrity_failed_count').replace('{count}', integrityItems.length)"></span>
+                </div>
+                <div class="space-y-2 max-h-64 overflow-y-auto mb-4">
+                    <template x-for="item in integrityItems" :key="item.rel_path">
+                        <label class="flex items-start space-x-3 p-3 rounded-lg border border-gray-700 bg-gray-900/50 cursor-pointer">
+                            <input type="checkbox"
+                                   class="mt-1 w-4 h-4 text-blue-600 bg-gray-700 border-gray-600 rounded focus:ring-blue-500"
+                                   :checked="integritySelectedPaths.includes(item.rel_path)"
+                                   @change="toggleIntegrityItem(item.rel_path, $event.target.checked)">
+                            <div class="min-w-0 flex-1">
+                                <div class="text-sm text-white break-all" x-text="item.name"></div>
+                                <div class="text-xs text-gray-500 break-all" x-show="item.rel_path !== item.name" x-text="item.rel_path"></div>
+                                <div class="text-xs text-gray-400 mt-1"
+                                     x-text="getTranslation('web_integrity_mtime') + ': ' + (item.mtime_text || '-') + ' · ' + formatIntegritySize(item.size)"></div>
+                                <div class="text-xs text-red-300 mt-1" x-text="getIntegrityReason(item.reason)"></div>
+                            </div>
+                        </label>
+                    </template>
+                </div>
+                <button @click="deleteIntegrityFiles()"
+                        :disabled="integritySelectedPaths.length === 0 || integrityDeleting"
+                        :class="{'opacity-50 cursor-not-allowed': integritySelectedPaths.length === 0 || integrityDeleting}"
+                        class="w-full px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors mb-3"
+                        x-text="integrityDeleting ? getTranslation('web_integrity_deleting') : getTranslation('web_integrity_delete')">
+                </button>
+            </div>
+            <button @click="closeIntegrityDialog()"
+                    class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_close')">
+            </button>
+        </div>
+    </div>
+</div>

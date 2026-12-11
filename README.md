@@ -3,12 +3,14 @@
     <img src=https://github.com/user-attachments/assets/ddde58c9-df14-4cbd-a344-f8357764c31e width=138/>
 </p>
 <h1 align="center">twegui</h1>
-<p align="center"><strong>The best next step after exporting tweets as JSON files using <a href="https://github.com/prinsss/twitter-web-exporter">twitter-web-exporter</a>.</strong></p>
+<p align="center"><strong>Turn the JSON you export with <a href="https://github.com/prinsss/twitter-web-exporter">twitter-web-exporter</a> into your own tweet and media library that you can browse any time.</strong></p>
 <div align="center">
     <a href="https://github.com/kannazuki-c/twitter-web-exporter-gui/releases" target="_blank">
     <img src="https://img.shields.io/github/v/release/kannazuki-c/twitter-web-exporter-gui"></a>
     <a href="" target="_blank">
-    <img src="https://img.shields.io/badge/python-a?logo=python&logoColor=white&labelColor=gray&color=blue"></a>
+    <img src="https://img.shields.io/badge/license-GPLv3-c"></a>
+    <a href="" target="_blank">
+    <img src="https://img.shields.io/badge/python-3.12-a?logo=python&logoColor=white&labelColor=gray&color=blue"></a>
 <p align="center">
     <img src=https://github.com/user-attachments/assets/dad59659-4410-407f-9315-b144e75d6245 width=500/>
 </p>
@@ -17,57 +19,89 @@
 
 ## Introduction
 
-twegui helps you organize, download, and browse tweet data exported from twitter-web-exporter. I use it almost weekly to maintain my bookmarks and media library, backing everything up to my NAS.
+twegui imports the JSON exported by twitter-web-exporter into a local SQLite database, downloads the photos and videos with aria2, and lets you browse everything over your local network through its built-in web server.
 
-Multi-language interface supported. Contributions for translations are welcome!
+It has two parts:
+
+- **Background service**: serves the web pages and runs downloads, thumbnails, integrity checks and backups. It does not need the desktop window and can be set to start at boot, so the library stays reachable even when nobody is signed in to Windows.
+- **Desktop console**: imports JSON, manages the database and restore points, configures access control and backups, and starts or stops the service. After you close the window, a tray icon keeps showing the service status.
+
+The interface is available in English and Chinese. Translations into other languages are welcome.
 
 ## ✨ Features
 
-### 📦 Archive Tweets
+### 📦 Archive
 
-- Automatic deduplication when importing JSON files, stored in SQLite database
-- Restore point support for rollback to any historical state
-- No manual data conflict handling needed
+- Duplicate tweets are skipped on import; retweets, quoted tweets and their media are recognized
+- Deletion library: tweets moved there are skipped by later imports, so they are never added or downloaded again
+- Restore points are created before the database changes, so you can go back to any earlier state
+- Full-text search over tweet text, display names and usernames
 
-### 📥 Download Media
+### 📥 Media
 
-- Built-in aria2 downloader (includes aria2 1.37.0), works out of the box
-- Automatically detects missing media and downloads them in one click
-- aria2c RPC daemon starts and stops with the application; `aria2c.exe` can be freely replaced
+- Bundled aria2 (1.37.0) finds the photos and videos that are not downloaded yet and fetches them in one go
+- Files are stored by year and batch in `downloads/<year>.G<batch>/`, with photos and videos kept apart
+- Failed downloads show the reason, so you can retry them
+- Video thumbnails (requires ffmpeg)
+- Integrity check that finds damaged or unplayable media files
 
-**Smart Storage Organization:** Downloaded media is automatically organized by year and batch, with images and videos stored separately:
+### 🌐 Web browsing
 
+Open it in a browser on any computer, phone or tablet on your local network.
+
+- Timeline and gallery modes; the gallery lightbox shows full-size photos, plays videos and shows the tweet text
+- Authors page: sort by tweet count, media count or most recently added, and tap an author to see their tweets
+- Tags: tag tweets and filter by tag
+- Dashboard: tweet and media counts, undownloaded media, disk usage, last backup and background tasks
+- Export the current filter results, with their downloaded media, as a zip file
+- Background task progress is pushed live, with no need to refresh
+
+### 🔒 Access control
+
+- IP whitelist
+- Login accounts with two roles, administrator and read-only viewer; only password hashes are stored
+- Viewers cannot see host paths and cannot start downloads, delete tweets or change anything else
+
+### 💾 Backup
+
+Sync the database, settings and media to another folder or a network share such as a NAS. When the service runs at boot, use `\\server\share` paths: mapped drive letters are not available to it.
+
+## 🚀 Getting started
+
+### Release build
+
+Download the archive from [Releases](https://github.com/kannazuki-c/twitter-web-exporter-gui/releases), extract it and run `twegui.exe`. The database, settings, logs and downloaded media are all kept in the program folder.
+
+### From source
+
+Requires Python 3.12.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe src\main.py
 ```
-Download Root/
-├── 2025.G1/              # First batch of 2025
-│   ├── xxx.mp4
-│   └── Images/
-│       └── xxx.jpg
-└── 2025.G2/              # Second batch of 2025
-    ├── xxx.mp4
-    └── Images/
-        └── xxx.jpg
+
+Run the tests:
+
+```powershell
+.venv\Scripts\python.exe -m pytest
 ```
 
-> 💡 **Tip:** Batch numbers need to be manually incremented. Don't forget!
+Build (runs the tests first and only builds with PyInstaller if they all pass):
 
-### 🌐 Local Browsing
+```powershell
+.venv\Scripts\python.exe scripts\build.py
+```
 
-Start the built-in web server to browse all archived tweets from any device on your local network (PC, phone, tablet). Your computer serves as both the backend and media server.
+After changing Tailwind class names in the templates or JS, run `scripts\build_css.py` to regenerate the stylesheet (requires Node.js).
 
-### ⏪ Restore Points
+## 🛠️ Tech stack
 
-Similar to Hyper-V snapshots, restore points can be automatically created before each database modification, allowing you to revert to any point in history.
+- **Backend**: Python, Flask, SQLite (FTS5 full-text index), aria2
+- **Desktop**: PySide6, PyInstaller
+- **Web frontend**: Alpine.js, Tailwind CSS, PhotoSwipe
 
-### 🗑️ Deletion Library
+## 📋 Platform
 
-Move unwanted tweets to the deletion library. Future JSON imports will automatically skip these records—they won't be imported or downloaded again, keeping your database and media library clean.
-
-## 🛠️ Tech Stack
-
-- **Desktop:** Python + PySide6 + PyInstaller + SQLite3 + Flask + aria2
-- **Web Frontend:** HTMX + Tailwind CSS + Alpine.js + PhotoSwipe
-
-## 📋 Platform Support
-
-Primarily developed and tested on Windows. Compatibility with Mac and Linux has not been verified.
+Developed and tested on Windows only. The background service, run-at-boot task and tray icon depend on Windows; Mac and Linux have not been tested.

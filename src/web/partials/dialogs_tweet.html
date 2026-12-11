@@ -1,0 +1,298 @@
+<!-- 删除确认对话框 -->
+<div x-cloak
+     x-show="deleteDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeDeleteDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_delete_tweet')"></h3>
+        <p class="text-gray-300 mb-4" x-text="getTranslation('web_delete_confirm')"></p>
+        <!-- 删除媒体文件选项 -->
+        <label class="flex items-center space-x-3 cursor-pointer mb-4">
+            <input type="checkbox"
+                   x-model="deleteMediaFiles"
+                   class="w-5 h-5 rounded bg-gray-700 border-gray-600 text-red-600 focus:ring-red-500 focus:ring-offset-gray-800">
+            <span class="text-gray-200" x-text="getTranslation('web_delete_media_files')"></span>
+        </label>
+        <div class="flex flex-col space-y-2 mb-4">
+            <button @click="deleteTweet('move')"
+                    class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_delete_move')">
+            </button>
+            <button @click="deleteTweet('permanent')"
+                    class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_delete_permanent')">
+            </button>
+        </div>
+        <button @click="closeDeleteDialog()"
+                class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                x-text="getTranslation('web_cancel')">
+        </button>
+    </div>
+</div>
+
+<!-- 重置设置确认对话框 -->
+<div x-cloak
+     x-show="resetConfirmDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeResetConfirmDialog()"
+     class="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_reset_settings')"></h3>
+        <p class="text-gray-300 mb-6" x-text="getTranslation('web_reset_settings_confirm')"></p>
+        <div class="flex space-x-3">
+            <button @click="resetSettings(); closeResetConfirmDialog();"
+                    class="flex-1 px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_confirm')">
+            </button>
+            <button @click="closeResetConfirmDialog()"
+                    class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_cancel')">
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- 清除引用确认对话框 -->
+<div x-cloak
+     x-show="clearQuoteDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeClearQuoteDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_clear_quote_title')"></h3>
+        <p class="text-gray-300 mb-6" x-text="getTranslation('web_clear_quote_confirm')"></p>
+        <div class="flex space-x-3">
+            <button @click="clearQuote()"
+                    class="flex-1 px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_confirm')">
+            </button>
+            <button @click="closeClearQuoteDialog()"
+                    class="flex-1 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_cancel')">
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- 详细信息对话框 -->
+<div x-cloak
+     x-show="detailDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeDetailDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-lg w-full mx-4 border border-gray-700 max-h-[80vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_menu_detail')"></h3>
+        <div class="space-y-3 text-sm">
+            <!-- Doc ID -->
+            <div class="flex flex-col">
+                <span class="text-gray-400 mb-1" x-text="getTranslation('web_detail_doc_id')"></span>
+                <span class="text-white bg-gray-700 px-3 py-2 rounded-lg font-mono" x-text="detailTweet?.doc_id"></span>
+            </div>
+            <!-- 入库时间（迁移前入库的推文没有记录） -->
+            <div x-show="detailTweet?.bookmarked_at" class="flex flex-col">
+                <span class="text-gray-400 mb-1" x-text="getTranslation('web_detail_bookmarked_at')"></span>
+                <span class="text-white bg-gray-700 px-3 py-2 rounded-lg" x-text="formatDateTime(detailTweet?.bookmarked_at)"></span>
+            </div>
+            <!-- 推特 ID -->
+            <div class="flex flex-col">
+                <span class="text-gray-400 mb-1" x-text="getTranslation('web_detail_tweet_id')"></span>
+                <span class="text-white bg-gray-700 px-3 py-2 rounded-lg font-mono" x-text="detailTweet?.id"></span>
+            </div>
+            <!-- 媒体文件路径 -->
+            <div class="flex flex-col">
+                <span class="text-gray-400 mb-1" x-text="getTranslation('web_detail_media_paths')"></span>
+                <div class="bg-gray-700 px-3 py-2 rounded-lg font-mono text-white text-xs break-all">
+                    <template x-if="detailTweet?.media_paths && detailTweet.media_paths.length > 0">
+                        <div class="space-y-1">
+                            <template x-for="path in detailTweet.media_paths" :key="path">
+                                <div x-text="path"></div>
+                            </template>
+                        </div>
+                    </template>
+                    <template x-if="!detailTweet?.media_paths || detailTweet.media_paths.length === 0">
+                        <span class="text-gray-500" x-text="getTranslation('web_detail_no_media')"></span>
+                    </template>
+                </div>
+            </div>
+            <!-- 统计数据 -->
+            <div class="grid grid-cols-3 gap-3">
+                <!-- 点赞数 -->
+                <div class="flex flex-col bg-gray-700 px-3 py-2 rounded-lg">
+                    <span class="text-gray-400 text-xs mb-1" x-text="getTranslation('web_detail_favorites')"></span>
+                    <span class="text-white font-semibold" x-text="formatNumber(detailTweet?.favorite_count || 0)"></span>
+                </div>
+                <!-- 转推数 -->
+                <div class="flex flex-col bg-gray-700 px-3 py-2 rounded-lg">
+                    <span class="text-gray-400 text-xs mb-1" x-text="getTranslation('web_detail_retweets')"></span>
+                    <span class="text-white font-semibold" x-text="formatNumber(detailTweet?.retweet_count || 0)"></span>
+                </div>
+                <!-- 书签数 -->
+                <div class="flex flex-col bg-gray-700 px-3 py-2 rounded-lg">
+                    <span class="text-gray-400 text-xs mb-1" x-text="getTranslation('web_detail_bookmarks')"></span>
+                    <span class="text-white font-semibold" x-text="formatNumber(detailTweet?.bookmark_count || 0)"></span>
+                </div>
+            </div>
+        </div>
+        <button @click="closeDetailDialog()"
+                class="w-full mt-4 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                x-text="getTranslation('web_close')">
+        </button>
+    </div>
+</div>
+
+<!-- Raw 数据对话框 -->
+<div x-cloak
+     x-show="rawDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeRawDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-2xl w-full mx-4 border border-gray-700 max-h-[80vh] flex flex-col">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_raw_data')"></h3>
+        <div class="flex-1 min-h-0 mb-4">
+            <textarea readonly
+                      class="w-full h-full min-h-[300px] max-h-[60vh] bg-gray-900 text-gray-200 font-mono text-xs p-3 rounded-lg border border-gray-700 resize-none focus:outline-none"
+                      x-text="rawText"></textarea>
+        </div>
+        <button @click="closeRawDialog()"
+                class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                x-text="getTranslation('web_close')">
+        </button>
+    </div>
+</div>
+
+<!-- 搜索对话框 -->
+<div x-cloak
+     x-show="searchDialogOpen"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @keydown.escape.window="closeSearchDialog()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
+     style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+    <div class="bg-gray-800 rounded-xl p-6 max-w-md w-full mx-4 border border-gray-700">
+        <h3 class="text-xl font-bold text-white mb-4" x-text="getTranslation('web_search')"></h3>
+
+        <!-- 搜索输入框 -->
+        <div class="mb-4">
+            <input type="text"
+                   x-model="searchKeyword"
+                   @keydown.enter="doSearch()"
+                   class="w-full px-4 py-3 bg-gray-900 border border-gray-700 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
+                   :placeholder="getTranslation('web_search_placeholder')">
+        </div>
+
+        <!-- 搜索范围选项 -->
+        <div class="mb-6 space-y-3">
+            <label class="flex items-center space-x-3 cursor-pointer">
+                <input type="checkbox"
+                       x-model="searchInName"
+                       class="w-5 h-5 rounded bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-gray-800">
+                <span class="text-gray-200" x-text="getTranslation('web_search_author_name')"></span>
+            </label>
+            <label class="flex items-center space-x-3 cursor-pointer">
+                <input type="checkbox"
+                       x-model="searchInScreenName"
+                       class="w-5 h-5 rounded bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-gray-800">
+                <span class="text-gray-200" x-text="getTranslation('web_search_author_id')"></span>
+            </label>
+            <label class="flex items-center space-x-3 cursor-pointer">
+                <input type="checkbox"
+                       x-model="searchInText"
+                       class="w-5 h-5 rounded bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-gray-800">
+                <span class="text-gray-200" x-text="getTranslation('web_search_content')"></span>
+            </label>
+
+            <!-- 分割线 -->
+            <div class="border-t border-gray-600 my-2"></div>
+
+            <!-- 筛选选项 -->
+            <label class="flex items-center space-x-3 cursor-pointer">
+                <input type="checkbox"
+                       x-model="filterUndownloadedMedia"
+                       class="w-5 h-5 rounded bg-gray-700 border-gray-600 text-green-600 focus:ring-green-500 focus:ring-offset-gray-800">
+                <span class="text-gray-200" x-text="getTranslation('web_filter_undownloaded_media')"></span>
+            </label>
+        </div>
+
+        <!-- 当前搜索/筛选状态提示 -->
+        <div x-show="isSearchMode && !isFilterMode" class="mb-4 p-3 bg-blue-900/30 border border-blue-700 rounded-lg">
+            <div class="flex items-center justify-between">
+                <span class="text-blue-300 text-sm" x-text="getTranslation('web_search_current')"></span>
+                <button @click="clearSearch()"
+                        class="text-blue-400 hover:text-blue-300 text-sm underline"
+                        x-text="getTranslation('web_search_clear')">
+                </button>
+            </div>
+            <div class="text-white mt-1" x-text="'&quot;' + currentSearchKeyword + '&quot;'"></div>
+        </div>
+        <div x-show="isFilterMode && !isSearchMode" class="mb-4 p-3 bg-green-900/30 border border-green-700 rounded-lg">
+            <div class="flex items-center justify-between">
+                <span class="text-green-300 text-sm" x-text="getTranslation('web_filter_mode')"></span>
+                <button @click="clearSearch()"
+                        class="text-green-400 hover:text-green-300 text-sm underline"
+                        x-text="getTranslation('web_search_clear')">
+                </button>
+            </div>
+            <div class="text-green-300 mt-1" x-text="getTranslation('web_filter_undownloaded_media')"></div>
+        </div>
+        <div x-show="isSearchMode && isFilterMode" class="mb-4 p-3 bg-purple-900/30 border border-purple-700 rounded-lg">
+            <div class="flex items-center justify-between">
+                <span class="text-purple-300 text-sm" x-text="getTranslation('web_search_current')"></span>
+                <button @click="clearSearch()"
+                        class="text-purple-400 hover:text-purple-300 text-sm underline"
+                        x-text="getTranslation('web_search_clear')">
+                </button>
+            </div>
+            <div class="text-white mt-1" x-text="'&quot;' + currentSearchKeyword + '&quot;'"></div>
+            <div class="text-green-300 mt-1" x-text="'+ ' + getTranslation('web_filter_undownloaded_media')"></div>
+        </div>
+
+        <!-- 按钮区域 -->
+        <div class="flex space-x-3">
+            <button @click="doSearch()"
+                    :disabled="!filterUndownloadedMedia && (!searchKeyword.trim() || (!searchInName && !searchInScreenName && !searchInText))"
+                    :class="{'opacity-50 cursor-not-allowed': !filterUndownloadedMedia && (!searchKeyword.trim() || (!searchInName && !searchInScreenName && !searchInText))}"
+                    class="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_search_filter')">
+            </button>
+            <button @click="closeSearchDialog()"
+                    class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                    x-text="getTranslation('web_cancel')">
+            </button>
+        </div>
+    </div>
+</div>
